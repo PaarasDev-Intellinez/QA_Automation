@@ -1,14 +1,24 @@
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
-import { getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
+import { getRunInputs } from './helpers/devkit-bridge.js';
+import { createRunLog } from './helpers/run-log.js';
+import { describeRunMode, escapeRegExp, logBrowserErrors, signInToAdmin } from './helpers/admin.js';
 
 test.setTimeout(180000);
 
-const isAdminDashboardUrl = url =>
-    url.hostname === 'admin.practicelink.com' &&
-    url.pathname.toLowerCase().includes('/dashboard/default');
+const EMPLOYER_DASHBOARD_MENUS = [
+    'Account',
+    'Post',
+    'Source',
+    'Track',
+    'Reports',
+    'Solutions',
+    'Client Resources'
+];
 
-    
+// Login page reached after logout. Matches the whole URL, so it covers
+// auth.practicelink.com (admin) and the dev Auth0 host alike.
+const SIGN_IN_URL = /login|signin|authorize/i;
 
 async function verifyNavigationMenu(page, menuName) {
     const mainMenu = page.locator('.rms-menu-main');
@@ -16,396 +26,194 @@ async function verifyNavigationMenu(page, menuName) {
     // Locate only the actual menu heading.
     const menuHeading = mainMenu
         .locator('div.disable-link-hover')
-        .filter({
-            hasText: new RegExp(`^${menuName}$`)
-        });
+        .filter({ hasText: new RegExp(`^${escapeRegExp(menuName)}$`) });
 
-    await expect(menuHeading).toBeVisible();
+    await expect(menuHeading, `"${menuName}" menu heading should be visible`).toBeVisible();
 
-    const menuItem = menuHeading.locator('xpath=..');
-    const submenu = menuItem.locator('.sub-menu');
+    const submenu = menuHeading.locator('xpath=..').locator('.sub-menu');
 
-    // Open the dropdown.
     await menuHeading.click();
 
-    // Verify dropdown visibility.
-    await expect(submenu).toBeVisible();
-
-    // Verify at least one submenu link is visible.
-    await expect(submenu.locator('a').first()).toBeVisible();
-
-    console.log(`Successfully loaded ${menuName} menu.`);
+    await expect(submenu, `"${menuName}" dropdown should open`).toBeVisible();
+    await expect(submenu.locator('a').first(), `"${menuName}" dropdown should contain links`).toBeVisible();
 }
 
-test('PracticeLink recruiter impersonation sanity test', async ({ page }) => {
+test('PracticeLink recruiter impersonation sanity test', async ({ page, baseURL }) => {
+    const log = createRunLog('Recruiter Impersonation Sanity');
+    log.start({ Target: baseURL, Mode: describeRunMode() });
 
     // Credentials and client ID come from DevKit or, for standalone runs, from .env.
     const { username, password, clientId } = await getRunInputs('username', 'password', 'clientId');
 
-    // Capture browser JavaScript errors.
-    page.on('pageerror', error => {
-        console.log('PAGE JAVASCRIPT ERROR:', error.message);
+    logBrowserErrors(page, log, 'Admin');
+
+    await signInToAdmin(page, { baseURL, username, password, log });
+
+    // ==========================================
+    // FIND THE EMPLOYER
+    // ==========================================
+
+    await log.step('Manage Employers: open via Manage Employers menu', async () => {
+        const manageEmployersMenu = page.locator('span.k-link.k-menu-link').filter({ hasText: /^Manage Employers$/ });
+        await expect(manageEmployersMenu).toBeVisible();
+        await manageEmployersMenu.hover();
+
+        log.info('Opened the "Manage Employers" menu');
+
+        const manageEmployersLink = page.locator('a[href="/Content/ManageClients"]');
+        await expect(manageEmployersLink).toBeVisible();
+        await manageEmployersLink.click();
+
+        await expect(page).toHaveURL(/\/Content\/ManageClients/i);
+        log.info('Manage Employers page loaded');
     });
 
-    // Navigate to PracticeLink Admin using the configured baseURL.
-    await page.goto('/');
-    console.log('Navigated to PracticeLink Admin.');
+    await log.step('Manage Employers: search for the employer by client ID', async () => {
+        const clientIdInput = page.getByPlaceholder('Only numeric values allowed', { exact: true });
+        const searchButton = page.locator('#btnSearch');
+        const recruitersLink = page.getByTitle('Recruiters');
 
-    // Locate Auth0 login controls.
-    const usernameInput = page.getByLabel(/username or email address/i);
+        await expect(clientIdInput).toBeVisible();
+        await expect(clientIdInput).toBeEditable();
+        // No toHaveValue check: its failure message would print the client ID.
+        await clientIdInput.fill(clientId);
 
-    const passwordInput = page.getByRole('textbox', {
-        name: 'Password',
-        exact: true
+        log.info('Client ID entered (value is not logged)');
+
+        // The first automated Search can return "No items to display" while the
+        // page is still initialising, so Search is retried until the result row appears.
+        let attempt = 0;
+        await expect(async () => {
+            attempt++;
+            if (attempt > 1) log.info(`Employer not listed yet, clicking Search again (attempt ${attempt})`);
+
+            await searchButton.click();
+            await expect(recruitersLink).toBeVisible({ timeout: 10000 });
+        }).toPass({ timeout: 45000, intervals: [1000, 2000, 3000] });
+
+        log.info('Employer found in the search results');
     });
 
-    const signInButton = page.getByRole('button', {
-        name: 'SIGN IN',
-        exact: true
+    // ==========================================
+    // IMPERSONATE A RECRUITER
+    // ==========================================
+
+    const impersonationPage = await log.step('Recruiters: impersonate a recruiter', async () => {
+        await page.getByTitle('Recruiters').click();
+        log.info('Recruiters list opened');
+
+        const impersonateLink = page.getByRole('link', { name: 'Impersonate' }).nth(1);
+        await expect(impersonateLink).toBeVisible({ timeout: 30000 });
+
+        const [popup] = await Promise.all([
+            page.waitForEvent('popup'),
+            impersonateLink.click()
+        ]);
+
+        logBrowserErrors(popup, log, 'Employer');
+
+        await popup.waitForLoadState('domcontentloaded');
+        await expect(popup).toHaveURL(/\/Rms\/EmployerDashboard/i, { timeout: 60000 });
+        log.info(`Employer Dashboard opened in a new tab on ${new URL(popup.url()).hostname}`);
+
+        return popup;
     });
 
-    await expect(usernameInput).toBeVisible();
-    await expect(passwordInput).toBeVisible();
-    await expect(signInButton).toBeVisible();
+    // ==========================================
+    // EMPLOYER DASHBOARD CHECKS
+    // ==========================================
 
-    // Submit login credentials.
-    await usernameInput.fill(username);
-    await passwordInput.fill(password);
-    await signInButton.click();
+    await log.step('Employer Dashboard: Announcements carousel next/previous', async () => {
+        const announcementPanel = impersonationPage.locator('.panel:has(label[for="CLAnnouncementTitle"])');
+        const activeBannerImage = announcementPanel.locator('#carousaldiv .item.active img');
+        const nextBannerButton = announcementPanel.locator('a.carousel-control[data-slide="next"][href="#quote-carousel"]');
+        const previousBannerButton = announcementPanel.locator('a.carousel-control[data-slide="prev"][href="#quote-carousel"]');
 
-    console.log('Submitted login credentials.');
+        await expect(announcementPanel).toBeVisible();
+        await expect(activeBannerImage).toBeVisible();
+        await expect(nextBannerButton).toBeVisible();
+        await expect(previousBannerButton).toBeVisible();
 
-    // Detect successful authentication or MFA.
-    const otpInput = page.locator(
-        'input[autocomplete="one-time-code"], ' +
-        'input[name="code"], ' +
-        'input[id="code"], ' +
-        'input[name="otp"]'
-    ).first();
+        const initialBannerSrc = await activeBannerImage.getAttribute('src');
+        expect(initialBannerSrc, 'The active banner should have an image').toBeTruthy();
 
-    const authenticationResult = await Promise.race([
-        page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 120000 }
-        ).then(() => 'authenticated'),
+        // Keep the carousel hovered so automatic rotation does not interfere.
+        await announcementPanel.hover();
 
-        otpInput.waitFor({
-            state: 'visible',
-            timeout: 120000
-        }).then(() => 'mfa-required')
-    ]);
+        await nextBannerButton.click();
+        await expect.poll(
+            () => activeBannerImage.getAttribute('src'),
+            { message: 'Expected the next banner to become active.' }
+        ).not.toBe(initialBannerSrc);
 
-    // Handle MFA with the OTP entered in DevKit.
-    if (authenticationResult === 'mfa-required') {
-        await expect(otpInput).toBeVisible();
+        log.info('Next button showed a different banner');
 
-        const otp = await waitForOtp();
+        await previousBannerButton.click();
+        await expect.poll(
+            () => activeBannerImage.getAttribute('src'),
+            { message: 'Expected the previous button to restore the initial banner.' }
+        ).toBe(initialBannerSrc);
 
-        await otpInput.fill(otp);
+        log.info('Previous button restored the first banner');
+    });
 
-        const continueButton = page.getByRole('button', {
-            name: 'Continue',
-            exact: true
+    await log.step('Employer Dashboard: open every navigation menu', async () => {
+        for (const [index, menuName] of EMPLOYER_DASHBOARD_MENUS.entries()) {
+            await verifyNavigationMenu(impersonationPage, menuName);
+            log.info(`Menu ${index + 1}/${EMPLOYER_DASHBOARD_MENUS.length} "${menuName}" opened with links`);
+        }
+    });
+
+    const myAccountButton = impersonationPage.locator('.user-login-dropdown-header a.btn-dropdown');
+
+    await log.step('Edit My Account: open and cancel without saving', async () => {
+        await expect(myAccountButton).toBeVisible();
+        await myAccountButton.click();
+
+        const editMyAccountLink = impersonationPage.locator('.login-user-dropdown a[href="/rms/accountdetail"]');
+        await expect(editMyAccountLink).toBeVisible();
+        await editMyAccountLink.click();
+
+        await expect(impersonationPage).toHaveURL(/\/rms\/accountdetail/i);
+        await expect(
+            impersonationPage.locator('#divAccountDetail').getByText('My Preferences', { exact: true })
+        ).toBeVisible();
+
+        log.info('Account Details page loaded');
+
+        const cancelButton = impersonationPage.locator('#BtnCancel');
+        await expect(cancelButton).toBeVisible();
+        await expect(cancelButton).toBeEnabled();
+
+        // Smoothly scroll to the bottom, then wait until Cancel is in the viewport.
+        await impersonationPage.evaluate(() => {
+            window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
         });
+        await expect(cancelButton, 'Expected Cancel button to be at the bottom of the page.').toBeInViewport();
 
-        await expect(continueButton).toBeVisible();
-        await expect(continueButton).toBeEnabled();
-        await continueButton.click();
+        log.info('Scrolled to the Cancel button');
+        await cancelButton.click();
 
-        console.log('MFA verification submitted.');
-
-        await page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 60000 }
-        );
-
-        console.log('MFA verification successful.');
-    }
-
-    // Verify successful login.
-    await expect(page).toHaveURL(
-        url => isAdminDashboardUrl(url)
-    );
-
-    await expect(page.locator('body')).toBeVisible();
-
-    console.log('Successfully logged into PracticeLink Admin.');
-
-    await page.waitForTimeout(3000);
-
-    // Navigate to Manage Employers.
-    const manageEmployersMenu = page.locator(
-        'span.k-link.k-menu-link'
-    ).filter({
-        hasText: /^Manage Employers$/
+        // Cancel returns to Manage Recruiters; nothing is saved.
+        await expect(impersonationPage).toHaveURL(/\/Rms\/ManageRecruiters/i);
+        log.info('Clicked Cancel - returned to Manage Recruiters, no changes saved');
     });
 
-    await expect(manageEmployersMenu).toBeVisible();
-    await manageEmployersMenu.hover();
+    await log.step('Log out the impersonated recruiter', async () => {
+        await expect(myAccountButton).toBeVisible();
+        await myAccountButton.click();
 
-    const manageEmployersLink = page.locator(
-        'a[href="/Content/ManageClients"]'
-    );
+        const logoutLink = impersonationPage.locator('.login-user-dropdown a[href="/myaccount/logout"]');
+        await expect(logoutLink).toBeVisible();
+        await logoutLink.click();
 
-    await expect(manageEmployersLink).toBeVisible();
-    await manageEmployersLink.click();
+        log.info('Clicked Logout');
 
-    await page.waitForTimeout(3000);
+        await expect(impersonationPage).toHaveURL(SIGN_IN_URL, { timeout: 60000 });
+        await expect(impersonationPage.locator('.user-login-dropdown-header')).toHaveCount(0);
 
-    await expect(page).toHaveURL(/\/Content\/ManageClients/i);
-
-    console.log('Successfully navigated to Manage Employers.');
-
-    // Enter Client ID.
-    const clientIdInput = page.getByPlaceholder(
-        'Only numeric values allowed',
-        { exact: true }
-    );
-
-    await expect(clientIdInput).toBeVisible();
-    await clientIdInput.fill(clientId);
-
-    console.log('Entered Client ID.');
-
-    await page.waitForTimeout(5000);
-
-    console.log('Clicking Search.');
-
-    await page.locator('#btnSearch').click();
-
-    console.log('Clicked Search.');
-
-    // Open Recruiters section.
-    await page.getByTitle('Recruiters').click();
-
-    console.log('Clicked Recruiters.');
-
-    // Prepare popup listener before clicking Impersonate.
-   const popupPromise = page.waitForEvent('popup');
-await page.waitForTimeout(5000);
-await page.getByRole('link', {
-    name: 'Impersonate'
-}).nth(1).click();
-
-const impersonationPage = await popupPromise;
-
-await impersonationPage.waitForLoadState('domcontentloaded');
-
-await expect(impersonationPage).toHaveURL(
-    /\/Rms\/EmployerDashboard/i
-);
-
-console.log('Successfully opened Employer Dashboard.');
-
-    // Verify the Announcements banner carousel.
-    const announcementPanel = impersonationPage.locator(
-        '.panel:has(label[for="CLAnnouncementTitle"])'
-    );
-
-    const activeBannerImage = announcementPanel.locator(
-        '#carousaldiv .item.active img'
-    );
-
-    const nextBannerButton = announcementPanel.locator(
-        'a.carousel-control[data-slide="next"][href="#quote-carousel"]'
-    );
-
-    const previousBannerButton = announcementPanel.locator(
-        'a.carousel-control[data-slide="prev"][href="#quote-carousel"]'
-    );
-
-    // Verify the carousel and its controls are available.
-    await expect(announcementPanel).toBeVisible();
-    await expect(activeBannerImage).toBeVisible();
-    await expect(nextBannerButton).toBeVisible();
-    await expect(previousBannerButton).toBeVisible();
-
-    // Capture the initially active banner.
-    const initialBannerSrc = await activeBannerImage.getAttribute('src');
-
-    expect(initialBannerSrc).toBeTruthy();
-
-    console.log('Initial banner:', initialBannerSrc);
-
-    // Keep the carousel hovered to avoid automatic rotation
-    // interfering with the manual navigation test.
-    await announcementPanel.hover();
-
-    // Verify that the Next button changes the active banner.
-    await nextBannerButton.click();
-
-    await expect.poll(
-        async () => activeBannerImage.getAttribute('src'),
-        {
-            message: 'Expected the next banner to become active.'
-        }
-    ).not.toBe(initialBannerSrc);
-
-    const nextBannerSrc = await activeBannerImage.getAttribute('src');
-
-    console.log('Next banner:', nextBannerSrc);
-
-    // Verify that the Previous button returns to the initial banner.
-    await previousBannerButton.click();
-
-    await expect.poll(
-        async () => activeBannerImage.getAttribute('src'),
-        {
-            message: 'Expected the previous button to restore the initial banner.'
-        }
-    ).toBe(initialBannerSrc);
-
-    console.log('Announcements carousel sanity test passed.');
-
-    
-    // Verify all Employer Dashboard navigation menus.
-    const navigationMenus = [
-        'Account',
-        'Post',
-        'Source',
-        'Track',
-        'Reports',
-        'Solutions',
-        'Client Resources'
-    ];
-
-    for (const menuName of navigationMenus) {
-        await verifyNavigationMenu(
-            impersonationPage,
-            menuName
-        );
-        await impersonationPage.waitForTimeout(1000);
-    }
-
-    console.log(
-        'All Employer Dashboard navigation menus passed.'
-    );
-
-    
-    // ==========================================
-    // EDIT MY ACCOUNT - CANCEL WITHOUT SAVING
-    // ==========================================
-
-    // Open the My Account dropdown.
-    const myAccountButton = impersonationPage.locator(
-        '.user-login-dropdown-header a.btn-dropdown'
-    );
-
-    await expect(myAccountButton).toBeVisible();
-    await myAccountButton.click();
-
-    // Locate and open Edit My Account.
-    const editMyAccountLink = impersonationPage.locator(
-        '.login-user-dropdown a[href="/rms/accountdetail"]'
-    );
-
-    await expect(editMyAccountLink).toBeVisible();
-    await editMyAccountLink.click();
-
-    console.log('Clicked Edit My Account.');
-
-    // Verify that the Account Details page loads.
-    await expect(impersonationPage).toHaveURL(
-        /\/rms\/accountdetail/i
-    );
-
-    await expect(
-    impersonationPage.locator('#divAccountDetail')
-        .getByText('My Preferences', {
-            exact: true
-        })
-).toBeVisible();
-
-    console.log('Edit My Account page loaded successfully.');
-
-    // Locate the Cancel button.
-    const cancelButton = impersonationPage.locator('#BtnCancel');
-
-    await expect(cancelButton).toBeVisible();
-    await expect(cancelButton).toBeEnabled();
-
-    // Smoothly scroll to the bottom of the page.
-    await impersonationPage.evaluate(() => {
-        window.scrollTo({
-            top: document.documentElement.scrollHeight,
-            behavior: 'smooth'
-        });
+        log.info(`Redirected to the sign-in page on ${new URL(impersonationPage.url()).hostname}`);
     });
 
-    // Wait until the Cancel button is within the viewport.
-    await expect.poll(
-        async () => cancelButton.evaluate(element => {
-            const rect = element.getBoundingClientRect();
-
-            return (
-                rect.top >= 0 &&
-                rect.bottom <= window.innerHeight
-            );
-        }),
-        {
-            message: 'Expected Cancel button to be at the bottom of the page.'
-        }
-    ).toBe(true);
-
-    console.log('Scrolled to the bottom of Edit My Account.');
-
-    // Cancel without saving any changes.
-    await cancelButton.click();
-
-    // Verify return to the Employer Dashboard.
-    await expect(impersonationPage).toHaveURL(
-        /\/Rms\/ManageRecruiters/i
-    );
-
-    console.log(
-        'Successfully canceled without saving.'
-    );
-
-    
-    // ==========================================
-    // LOGOUT - VERIFY RECRUITER SESSION ENDS
-    // ==========================================
-
-    // Open the My Account dropdown.
-    const MyAccountButton = impersonationPage.locator(
-        '.user-login-dropdown-header a.btn-dropdown'
-    );
-
-    await expect(MyAccountButton).toBeVisible();
-    await MyAccountButton.click();
-
-    // Locate the Logout link.
-    const logoutLink = impersonationPage.locator(
-        '.login-user-dropdown a[href="/myaccount/logout"]'
-    );
-
-    await expect(logoutLink).toBeVisible();
-
-    console.log('Clicking Logout.');
-
-    // Click Logout and wait for navigation.
-    await Promise.all([
-        impersonationPage.waitForNavigation(),
-        logoutLink.click()
-    ]);
-
-    console.log(
-        'URL after logout:',
-        impersonationPage.url()
-    );
-
-    // Verify that the recruiter is redirected to the login page.
-    await expect(impersonationPage).toHaveURL(
-        /login|signin|authorize/i
-    );
-
-    // Verify that the authenticated dashboard is no longer displayed.
-    await expect(
-        impersonationPage.locator(
-            '.user-login-dropdown-header'
-        )
-    ).toHaveCount(0);
-
-    console.log('Recruiter logout sanity test passed.');
-
+    log.finish('Checked: employer search, recruiter impersonation, carousel, menus, Edit My Account (cancelled) and logout.');
 });

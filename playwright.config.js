@@ -20,7 +20,9 @@ export default defineConfig({
 
   // Common browser settings
   use: {
-    baseURL: 'https://admin.practicelink.com',
+    // PracticeLink Admin environment under test. Specs derive the Admin host
+    // from this value, so switching environments only requires changing it here.
+    baseURL: 'https://pldevadmin.practicelink.com',
 
     screenshot: 'only-on-failure',
     trace: 'on-first-retry',

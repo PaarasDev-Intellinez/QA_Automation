@@ -1,449 +1,215 @@
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
-import { getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
+import { getRunInputs } from './helpers/devkit-bridge.js';
+import { createRunLog } from './helpers/run-log.js';
+import { describeRunMode, isAuth0LoginUrl, logBrowserErrors, openAdminMenuLink, signInToAdmin } from './helpers/admin.js';
 
 test.setTimeout(180000);
 
 // --------------------------------------------------
 // URL VALIDATION
 // --------------------------------------------------
+// The candidate site host differs per environment, so candidate pages are
+// matched by path only. The host actually used is printed in the log.
 
-const isAdminDashboardUrl = url =>
-    url.hostname === 'admin.practicelink.com' &&
-    url.pathname.toLowerCase().includes('/dashboard/default');
+const pathIs = path => url => url.pathname.toLowerCase() === path;
+const pathIncludes = path => url => url.pathname.toLowerCase().includes(path);
 
-const isCandidateDashboardUrl = url =>
-    url.hostname === 'jobs.practicelink.com' &&
-    url.pathname.toLowerCase() === '/candidate/candidatedashboard';
+const isCandidateDashboardUrl = pathIs('/candidate/candidatedashboard');
+const isMyCandidateAccountUrl = pathIncludes('/candidate/mycandidateaccount');
+const isReviewCvUrl = pathIncludes('/candidate/reviewcv');
+// After logout: Auth0 /u/login on auth.practicelink.com (admin) or the dev Auth0 host.
+const isSignInUrl = isAuth0LoginUrl;
 
-// --------------------------------------------------
-// VISUAL PACING
-// --------------------------------------------------
+const CANDIDATE_DASHBOARD_TABS = [
+    { name: 'Jobs Applied For', panelId: 'Candidatetabstrip-1', contentSelector: '#GridDetails' },
+    { name: 'Jobs Viewed', panelId: 'Candidatetabstrip-2', contentSelector: '#CandidateViewedJob' },
+    { name: 'My Saved Jobs', panelId: 'Candidatetabstrip-3', contentSelector: '#GridCandidateSavedJobs' },
+    { name: 'My Messages', panelId: 'Candidatetabstrip-4', contentSelector: '#CandidateMessage' },
+    { name: 'Blocked Jobs', panelId: 'Candidatetabstrip-5', contentSelector: '#DivMyIgnoredJobs' }
+];
 
-async function pause(page, duration = 700) {
-    await page.waitForTimeout(duration);
-}
+// Waits until the Candidate Dashboard Kendo TabStrip has no running
+// transition (CSS/Web animations or jQuery animations), because Kendo
+// ignores tab clicks while a tab switch is still animating.
+async function waitForTabStripIdle(candidatePage) {
+    await candidatePage.waitForFunction(() => {
+        const strip = document.getElementById('Candidatetabstrip');
+        if (!strip) return true;
 
-// --------------------------------------------------
-// CANDIDATE DASHBOARD VERIFICATION
-// --------------------------------------------------
-
-async function verifyCandidateDashboardTabs(candidatePage) {
-    const tabs = [
-        {
-            name: 'Jobs Applied For',
-            panelId: 'Candidatetabstrip-1',
-            contentSelector: '#GridDetails'
-        },
-        {
-            name: 'Jobs Viewed',
-            panelId: 'Candidatetabstrip-2',
-            contentSelector: '#CandidateViewedJob'
-        },
-        {
-            name: 'My Saved Jobs',
-            panelId: 'Candidatetabstrip-3',
-            contentSelector: '#GridCandidateSavedJobs'
-        },
-        {
-            name: 'My Messages',
-            panelId: 'Candidatetabstrip-4',
-            contentSelector: '#CandidateMessage'
-        },
-        {
-            name: 'Blocked Jobs',
-            panelId: 'Candidatetabstrip-5',
-            contentSelector: '#DivMyIgnoredJobs'
-        }
-    ];
-
-    // Verify the My Jobs section.
-    const myJobsSection = candidatePage.locator(
-        '.pannel-inner-shorting'
-    ).filter({
-        has: candidatePage.locator('#divCandidateDashBoardBlock')
-    });
-
-    await expect(myJobsSection).toBeVisible();
-
-    await expect(
-        myJobsSection.locator('#divCandidateDashBoardBlock')
-    ).toContainText('My Jobs');
-
-    console.log('My Jobs section is visible.');
-
-    await pause(candidatePage, 700);
-
-    // Click each tab and verify its corresponding panel/content.
-    for (const tab of tabs) {
-        console.log(`Verifying tab: ${tab.name}`);
-
-        const tabLocator = candidatePage.getByText(
-            tab.name,
-            { exact: true }
-        );
-
-        await expect(tabLocator).toBeVisible();
-
-        // Use the click approach that worked during debugging.
-        await tabLocator.click({ force: true });
-
-        // Allow the Kendo TabStrip transition to complete.
-        await pause(candidatePage, 500);
-
-        const panel = candidatePage.locator(`#${tab.panelId}`);
-
-        await expect(panel).toBeVisible();
-
-        const content = panel.locator(tab.contentSelector);
-
-        await expect(content).toBeVisible();
-
-        console.log(`Verified: ${tab.name}`);
-
-        // Brief pause before moving to the next tab.
-        await pause(candidatePage, 700);
-    }
-
-    console.log(
-        'All Candidate Dashboard tabs verified successfully.'
-    );
+        const cssBusy = strip.getAnimations({ subtree: true }).length > 0;
+        const jq = window.jQuery;
+        const jqBusy = jq ? jq(strip).find(':animated').addBack(':animated').length > 0 : false;
+        return !cssBusy && !jqBusy;
+    }, null, { timeout: 10000, polling: 100 });
 }
 
 // --------------------------------------------------
 // MAIN TEST
 // --------------------------------------------------
 
-test('PracticeLink candidate impersonation sanity test', async ({ page }) => {
+test('PracticeLink candidate impersonation sanity test', async ({ page, baseURL }) => {
+    const log = createRunLog('Candidate Impersonation Sanity');
+    log.start({ Target: baseURL, Mode: describeRunMode() });
 
     // Credentials and candidate email come from DevKit or, for standalone runs, from .env.
     const { username, password, candidateEmail } =
         await getRunInputs('username', 'password', 'candidateEmail');
 
-    // Capture browser JavaScript errors.
-    page.on('pageerror', error => {
-        console.log('PAGE JAVASCRIPT ERROR:', error.message);
+    logBrowserErrors(page, log, 'Admin');
+
+    await signInToAdmin(page, { baseURL, username, password, log });
+
+    // ----------------------------------------------
+    // FIND AND IMPERSONATE THE CANDIDATE
+    // ----------------------------------------------
+
+    await log.step('Manage Candidates: open from the Admin menu', async () => {
+        // Opens the top-level menu that contains the Manage Candidates link.
+        // (Clicking the centre of the whole menu bar depended on window size
+        // and opened a different menu in headless runs.)
+        await openAdminMenuLink(page, { linkName: 'Manage Candidates' }, log);
+
+        await expect(page.getByRole('textbox', { name: 'Email:', exact: true })).toBeVisible();
+        log.info('Manage Candidates page loaded');
+    });
+
+    await log.step('Manage Candidates: search for the candidate by email', async () => {
+        // No toHaveValue check: its failure message would print the email.
+        await page.getByRole('textbox', { name: 'Email:', exact: true }).fill(candidateEmail);
+        log.info('Candidate email entered (value is not logged)');
+
+        const searchButton = page.getByRole('button', { name: 'Search', exact: true });
+        const impersonateLink = page.getByRole('link', { name: 'Impersonate', exact: true });
+
+        // As on Manage Employers, the first automated Search can return no rows
+        // while the page is still initialising, so Search is retried.
+        let attempt = 0;
+        try {
+            await expect(async () => {
+                attempt++;
+                if (attempt > 1) log.info(`Candidate not listed yet, clicking Search again (attempt ${attempt})`);
+
+                await searchButton.click();
+                await expect(impersonateLink).toBeVisible({ timeout: 10000 });
+            }).toPass({ timeout: 45000, intervals: [1000, 2000, 3000] });
+        } catch (error) {
+            log.warn(
+                `No Impersonate link after ${attempt} Search attempt(s). ` +
+                'Check that the candidate email exists on this environment.'
+            );
+            throw error;
+        }
+
+        log.info('Candidate found in the search results');
+    });
+
+    const candidatePage = await log.step('Impersonate the candidate', async () => {
+        const [newPage] = await Promise.all([
+            page.context().waitForEvent('page'),
+            page.getByRole('link', { name: 'Impersonate', exact: true }).click()
+        ]);
+
+        logBrowserErrors(newPage, log, 'Candidate');
+
+        await newPage.waitForURL(isCandidateDashboardUrl, { timeout: 60000 });
+        await expect(newPage.locator('body')).toBeVisible();
+        log.info(`Candidate Dashboard opened in a new tab on ${new URL(newPage.url()).hostname}`);
+
+        return newPage;
     });
 
     // ----------------------------------------------
-    // STEP 1: OPEN ADMIN LOGIN
+    // CANDIDATE DASHBOARD CHECKS
     // ----------------------------------------------
 
-    await page.goto('/');
-
-    console.log('Navigated to PracticeLink Admin.');
-
-    await pause(page, 1000);
-
-    // ----------------------------------------------
-    // STEP 2: ENTER LOGIN CREDENTIALS
-    // ----------------------------------------------
-
-    const usernameInput = page.getByLabel(
-        /username or email address/i
-    );
-
-    const passwordInput = page.getByRole('textbox', {
-        name: 'Password',
-        exact: true
-    });
-
-    const signInButton = page.getByRole('button', {
-        name: 'SIGN IN',
-        exact: true
-    });
-
-    await expect(usernameInput).toBeVisible();
-    await expect(passwordInput).toBeVisible();
-    await expect(signInButton).toBeVisible();
-
-    await usernameInput.fill(username);
-    await pause(page, 300);
-
-    await passwordInput.fill(password);
-    await pause(page, 500);
-
-    await signInButton.click();
-
-    console.log('Submitted login credentials.');
-
-    // ----------------------------------------------
-    // STEP 3: DETECT LOGIN OR MFA
-    // ----------------------------------------------
-
-    const otpInput = page.locator(
-        'input[autocomplete="one-time-code"], ' +
-        'input[name="code"], ' +
-        'input[id="code"], ' +
-        'input[name="otp"]'
-    ).first();
-
-    const authenticationResult = await Promise.race([
-        page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 120000 }
-        ).then(() => 'authenticated'),
-
-        otpInput.waitFor({
-            state: 'visible',
-            timeout: 120000
-        }).then(() => 'mfa-required')
-    ]);
-
-    // ----------------------------------------------
-    // STEP 4: COMPLETE MFA IF REQUIRED
-    // ----------------------------------------------
-
-    if (authenticationResult === 'mfa-required') {
-        await expect(otpInput).toBeVisible();
-
-        const otp = await waitForOtp();
-
-        await otpInput.fill(otp);
-        await pause(page, 500);
-
-        const continueButton = page.getByRole('button', {
-            name: 'Continue',
-            exact: true
+    await log.step('Candidate Dashboard: verify My Jobs tabs', async () => {
+        const myJobsSection = candidatePage.locator('.pannel-inner-shorting').filter({
+            has: candidatePage.locator('#divCandidateDashBoardBlock')
         });
 
-        await expect(continueButton).toBeVisible();
-        await expect(continueButton).toBeEnabled();
+        await expect(myJobsSection).toBeVisible();
+        await expect(myJobsSection.locator('#divCandidateDashBoardBlock')).toContainText('My Jobs');
 
-        await continueButton.click();
+        log.info('My Jobs section is visible');
 
-        console.log('MFA verification submitted.');
+        // Count AJAX requests still loading, to explain ignored tab clicks in the log.
+        let ajaxInFlight = 0;
+        const isAjax = request => ['xhr', 'fetch'].includes(request.resourceType());
+        const ajaxDone = request => { if (isAjax(request)) ajaxInFlight = Math.max(0, ajaxInFlight - 1); };
+        candidatePage.on('request', request => { if (isAjax(request)) ajaxInFlight++; });
+        candidatePage.on('requestfinished', ajaxDone);
+        candidatePage.on('requestfailed', ajaxDone);
 
-        await page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 60000 }
-        );
+        for (const [index, tab] of CANDIDATE_DASHBOARD_TABS.entries()) {
+            const tabLocator = candidatePage.getByRole('tab', { name: tab.name, exact: true });
+            await expect(tabLocator).toBeVisible();
 
-        console.log('MFA verification successful.');
-    }
+            // The Kendo TabStrip ignores a click while the previous tab is still
+            // loading/animating, so click (forced, as Kendo headers need) until selected.
+            let clicks = 0;
+            await expect(async () => {
+                clicks++;
+                if (clicks > 1) {
+                    log.info(`"${tab.name}" tab did not activate, clicking again ` +
+                        `(attempt ${clicks}; ${ajaxInFlight} AJAX request(s) still loading)`);
+                }
+                await tabLocator.click({ force: true });
+                await expect(tabLocator, `"${tab.name}" tab should be selected`)
+                    .toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+            }).toPass({ timeout: 30000, intervals: [500, 1000, 2000] });
 
-    // ----------------------------------------------
-    // STEP 5: VERIFY ADMIN DASHBOARD
-    // ----------------------------------------------
+            const panel = candidatePage.locator(`#${tab.panelId}`);
+            await expect(panel, `"${tab.name}" tab panel should be shown`).toBeVisible();
+            await expect(panel.locator(tab.contentSelector), `"${tab.name}" tab content should be shown`).toBeVisible();
 
-    await expect(page).toHaveURL(
-        url => isAdminDashboardUrl(url)
-    );
+            // Kendo ignores tab clicks during the switch animation: wait until it ends.
+            await waitForTabStripIdle(candidatePage);
 
-    await expect(page.locator('body')).toBeVisible();
-
-    console.log('Successfully logged into PracticeLink Admin.');
-
-    await pause(page, 1200);
-
-    // ----------------------------------------------
-    // STEP 6: OPEN MANAGE CANDIDATES
-    // ----------------------------------------------
-
-    await page.getByText(
-        'DashboardManage ContentManage'
-    ).click();
-
-    await pause(page, 800);
-
-    const manageCandidatesLink = page.getByRole('link', {
-        name: 'Manage Candidates',
-        exact: true
+            log.info(`Tab ${index + 1}/${CANDIDATE_DASHBOARD_TABS.length} "${tab.name}" shows its content`);
+        }
     });
 
-    await expect(manageCandidatesLink).toBeVisible();
+    const myAccountLink = candidatePage.locator('.user-login-dropdown-header > a.btn-dropdown');
 
-    await manageCandidatesLink.click();
+    await log.step('Edit My Account: open and cancel without saving', async () => {
+        await expect(myAccountLink).toBeVisible();
+        await myAccountLink.click();
 
-    console.log('Navigated to Manage Candidates.');
+        const editMyAccountLink = candidatePage.locator('.login-user-dropdown a[href="/candidate/mycandidateaccount"]');
+        await expect(editMyAccountLink).toBeVisible();
+        await editMyAccountLink.click();
 
-    await pause(page, 1000);
+        await candidatePage.waitForURL(isMyCandidateAccountUrl, { timeout: 60000 });
+        await expect(candidatePage.getByText('My Candidate Account', { exact: true })).toBeVisible();
 
-    // ----------------------------------------------
-    // STEP 7: SEARCH FOR THE CANDIDATE
-    // ----------------------------------------------
+        log.info('My Candidate Account page loaded');
 
-    const candidateEmailInput = page.getByRole('textbox', {
-        name: 'Email:',
-        exact: true
+        const cancelButton = candidatePage.locator('#BtnCancel');
+        await expect(cancelButton).toBeAttached();
+        await cancelButton.scrollIntoViewIfNeeded();
+        await expect(cancelButton).toBeVisible();
+        await cancelButton.click();
+
+        // Cancel redirects to Review CV; nothing is saved.
+        await candidatePage.waitForURL(isReviewCvUrl, { timeout: 60000 });
+        await expect(candidatePage.locator('body')).toBeVisible();
+        log.info('Clicked Cancel - returned to Review CV, no changes saved');
     });
 
-    await expect(candidateEmailInput).toBeVisible();
+    await log.step('Log out the impersonated candidate', async () => {
+        await expect(myAccountLink).toBeVisible();
+        await myAccountLink.click();
 
-    await candidateEmailInput.fill(candidateEmail);
+        const logoutLink = candidatePage.getByText('LOG OUT', { exact: true });
+        await expect(logoutLink).toBeVisible();
+        await logoutLink.click();
 
-    await pause(page, 500);
+        log.info('Clicked Log Out');
 
-    await page.getByRole('button', {
-        name: 'Search',
-        exact: true
-    }).click();
-
-    console.log('Candidate search submitted.');
-
-    // ----------------------------------------------
-    // STEP 8: IMPERSONATE THE CANDIDATE
-    // ----------------------------------------------
-
-    const impersonateLink = page.getByRole('link', {
-        name: 'Impersonate',
-        exact: true
+        await candidatePage.waitForURL(isSignInUrl, { timeout: 60000 });
+        log.info(`Redirected to the sign-in page on ${new URL(candidatePage.url()).hostname}`);
     });
 
-    await expect(impersonateLink).toBeVisible();
-
-    await pause(page, 700);
-
-    // Capture the new candidate tab.
-    const [candidatePage] = await Promise.all([
-        page.context().waitForEvent('page'),
-        impersonateLink.click()
-    ]);
-
-    candidatePage.on('pageerror', error => {
-        console.log(
-            'CANDIDATE PAGE JAVASCRIPT ERROR:',
-            error.message
-        );
-    });
-
-    console.log('Candidate impersonation initiated.');
-
-    // ----------------------------------------------
-    // STEP 9: WAIT FOR CANDIDATE DASHBOARD
-    // ----------------------------------------------
-
-    await candidatePage.waitForURL(
-        url => isCandidateDashboardUrl(url),
-        { timeout: 60000 }
-    );
-
-    await expect(candidatePage.locator('body')).toBeVisible();
-
-    console.log('Candidate Dashboard loaded.');
-
-    await pause(candidatePage, 1200);
-
-    // ----------------------------------------------
-    // STEP 10: VERIFY DASHBOARD TABS
-    // ----------------------------------------------
-
-    await verifyCandidateDashboardTabs(candidatePage);
-    
-    // ----------------------------------------------
-// STEP 11: OPEN EDIT MY ACCOUNT
-// ----------------------------------------------
-
-const myAccountLink = candidatePage.locator(
-    '.user-login-dropdown-header > a.btn-dropdown'
-);
-
-await expect(myAccountLink).toBeVisible();
-await myAccountLink.click();
-
-await pause(candidatePage, 500);
-
-const editMyAccountLink = candidatePage.locator(
-    '.login-user-dropdown a[href="/candidate/mycandidateaccount"]'
-);
-
-await expect(editMyAccountLink).toBeVisible();
-await editMyAccountLink.click();
-
-console.log('Opened Edit My Account.');
-
-    // ----------------------------------------------
-    // STEP 12: VERIFY EDIT MY ACCOUNT PAGE
-    // ----------------------------------------------
-
-    await candidatePage.waitForURL(
-        url =>
-            url.hostname === 'jobs.practicelink.com' &&
-            url.pathname.toLowerCase().includes('/candidate/mycandidateaccount'),
-        { timeout: 60000 }
-    );
-
-    await expect(
-        candidatePage.getByText('My Candidate Account', {
-            exact: true
-        })
-    ).toBeVisible();
-
-    console.log('Edit My Account page loaded.');
-
-    await pause(candidatePage, 1000);
-
-    // ----------------------------------------------
-    // STEP 13: SCROLL TO CANCEL AND RETURN
-    // ----------------------------------------------
-
-    const cancelButton = candidatePage.locator('#BtnCancel');
-
-    await expect(cancelButton).toBeAttached();
-
-    await cancelButton.evaluate(element => {
-        element.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center'
-        });
-    });
-
-    await expect(cancelButton).toBeVisible();
-
-    await pause(candidatePage, 1000);
-
-    await cancelButton.click();
-
-    console.log('Clicked Cancel. No changes were saved.');
-
-    // Wait for redirect to complete.
-    await candidatePage.waitForURL(
-        url =>
-            url.hostname === 'jobs.practicelink.com' &&
-            url.pathname.toLowerCase().includes('/candidate/reviewcv'),
-        { timeout: 60000 }
-    );
-
-    await expect(candidatePage.locator('body')).toBeVisible();
-
-    console.log('Returned from Edit My Account.');
-
-    await pause(candidatePage, 1000);
-
-    // ----------------------------------------------
-    // STEP 14: OPEN MY ACCOUNT AND LOG OUT
-    // ----------------------------------------------
-
-    await expect(myAccountLink).toBeVisible();
-
-    await myAccountLink.click();
-
-    await pause(candidatePage, 500);
-
-    const logoutLink = candidatePage.getByText(
-        'LOG OUT',
-        { exact: true }
-    );
-
-    await expect(logoutLink).toBeVisible();
-
-    await logoutLink.click();
-
-    console.log('Clicked Log Out.');
-
-    // ----------------------------------------------
-    // STEP 15: VERIFY LOGOUT REDIRECT
-    // ----------------------------------------------
-
-    await candidatePage.waitForURL(
-    /https:\/\/auth\.practicelink\.com\/u\/login/,
-    { timeout: 60000 }
-);
-
-    console.log('Candidate successfully logged out.');
-
-    // Leave the candidate dashboard open for observation.
-    await pause(candidatePage, 5000);
-
-    console.log('Candidate impersonation sanity test completed.');
+    log.finish('Checked: candidate search, impersonation, dashboard tabs, Edit My Account (cancelled) and logout.');
 });

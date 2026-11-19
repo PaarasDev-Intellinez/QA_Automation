@@ -1,606 +1,208 @@
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
-import { getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
+import { getRunInputs } from './helpers/devkit-bridge.js';
+import { createRunLog } from './helpers/run-log.js';
+import {
+    clickAndWaitForServer,
+    describeRunMode,
+    logBrowserErrors,
+    openAdminMenuLink,
+    signInToAdmin
+} from './helpers/admin.js';
 
 test.setTimeout(180000);
 
-const isAdminDashboardUrl = url =>
-    url.hostname === 'admin.practicelink.com' &&
-    url.pathname.toLowerCase().includes('/dashboard/default');
+const EXPECTED_DROPDOWN_MENU_COUNT = 8;
 
-test('PracticeLink recruiter impersonation sanity test', async ({ page }) => {
+test('PracticeLink Admin dashboard sanity test', async ({ page, baseURL }) => {
+    const log = createRunLog('Admin Dashboard Sanity');
+    log.start({ Target: baseURL, Mode: describeRunMode() });
 
     // Credentials come from DevKit or, for standalone runs, from .env.
     const { username, password } = await getRunInputs('username', 'password');
 
-    // Capture browser JavaScript errors.
-    page.on('pageerror', error => {
-        console.log('PAGE JAVASCRIPT ERROR:', error.message);
-    });
+    logBrowserErrors(page, log, 'Admin');
 
-    // Navigate to PracticeLink Admin using the configured baseURL.
-    await page.goto('/');
-    console.log('Navigated to PracticeLink Admin.');
+    await signInToAdmin(page, { baseURL, username, password, log });
 
-    // Locate Auth0 login controls.
-    const usernameInput = page.getByLabel(/username or email address/i);
-
-    const passwordInput = page.getByRole('textbox', {
-        name: 'Password',
-        exact: true
-    });
-
-    const signInButton = page.getByRole('button', {
-        name: 'SIGN IN',
-        exact: true
-    });
-
-    await expect(usernameInput).toBeVisible();
-    await expect(passwordInput).toBeVisible();
-    await expect(signInButton).toBeVisible();
-
-    // Submit login credentials.
-    await usernameInput.fill(username);
-    await passwordInput.fill(password);
-    await signInButton.click();
-
-    console.log('Submitted login credentials.');
-
-    // Detect successful authentication or MFA.
-    const otpInput = page.locator(
-        'input[autocomplete="one-time-code"], ' +
-        'input[name="code"], ' +
-        'input[id="code"], ' +
-        'input[name="otp"]'
-    ).first();
-
-    const authenticationResult = await Promise.race([
-        page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 120000 }
-        ).then(() => 'authenticated'),
-
-        otpInput.waitFor({
-            state: 'visible',
-            timeout: 120000
-        }).then(() => 'mfa-required')
-    ]);
-
-    // Handle MFA with the OTP entered in DevKit.
-    if (authenticationResult === 'mfa-required') {
-        await expect(otpInput).toBeVisible();
-
-        const otp = await waitForOtp();
-
-        await otpInput.fill(otp);
-
-        const continueButton = page.getByRole('button', {
-            name: 'Continue',
-            exact: true
-        });
-
-        await expect(continueButton).toBeVisible();
-        await expect(continueButton).toBeEnabled();
-        await continueButton.click();
-
-        console.log('MFA verification submitted.');
-
-        await page.waitForURL(
-            url => isAdminDashboardUrl(url),
-            { timeout: 60000 }
-        );
-
-        console.log('MFA verification successful.');
-    }
-
-    // Verify successful login.
-    await expect(page).toHaveURL(
-        url => isAdminDashboardUrl(url)
-    );
-
-    await expect(page.locator('body')).toBeVisible();
-
-    console.log('Successfully logged into PracticeLink Admin.');
-
-    await page.waitForTimeout(3000);
-    
-    
     // ==========================================
-    // DASHBOARD SCROLL SANITY CHECK
+    // DASHBOARD SCROLL
     // ==========================================
 
-    console.log('');
-    console.log('Starting Dashboard Scroll Sanity Check.');
+    await log.step('Dashboard: scroll to the bottom and back to the top', async () => {
+        // Smooth scroll, then poll until the animation reaches the bottom.
+        await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));
 
-    // Smoothly scroll to the bottom of the dashboard.
-    await page.evaluate(() => {
-        window.scrollTo({
-            top: document.documentElement.scrollHeight,
-            behavior: 'smooth'
-        });
+        await expect.poll(
+            () => page.evaluate(() =>
+                window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2),
+            { message: 'Expected the dashboard to scroll to the bottom.', timeout: 20000, intervals: [250, 500, 750] }
+        ).toBe(true);
+
+        log.info('Reached the bottom of the dashboard');
+
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+        await expect.poll(
+            () => page.evaluate(() => window.scrollY),
+            { message: 'Expected the dashboard to scroll back to the top.', timeout: 20000, intervals: [250, 500, 750] }
+        ).toBe(0);
+
+        log.info('Back at the top of the dashboard');
     });
 
-    // Wait until the smooth scroll animation reaches the bottom.
-    await expect.poll(
-        async () => page.evaluate(() => {
-            return window.scrollY + window.innerHeight >=
-                document.documentElement.scrollHeight - 2;
-        }),
-        {
-            timeout: 20000,
-            intervals: [250, 500, 750]
+    // ==========================================
+    // DASHBOARD MENU DROPDOWNS
+    // ==========================================
+
+    await log.step('Dashboard: open every top-level menu dropdown', async () => {
+        const menuItems = page.locator('#menu > li[aria-haspopup="true"]');
+        const menuItemCount = await menuItems.count();
+
+        log.info(`Found ${menuItemCount} menus with dropdowns (expected ${EXPECTED_DROPDOWN_MENU_COUNT})`);
+        expect(menuItemCount, 'Number of top-level Admin menus with dropdowns').toBe(EXPECTED_DROPDOWN_MENU_COUNT);
+
+        for (let i = 0; i < menuItemCount; i++) {
+            const menuItem = menuItems.nth(i);
+            const menuTrigger = menuItem.locator(':scope > .k-link');
+            const dropdown = menuItem.locator(
+                ':scope > ul.k-group, ' +
+                ':scope > .k-animation-container ul.k-group'
+            ).first();
+
+            await expect(menuTrigger).toBeVisible();
+            await expect(menuTrigger).toBeEnabled();
+
+            const menuName = (await menuTrigger.innerText()).trim().replace(/\s+/g, ' ');
+
+            // Open the dropdown and check it lists at least one item.
+            await menuTrigger.click();
+            await expect(dropdown, `"${menuName}" dropdown should open`).toBeVisible({ timeout: 10000 });
+
+            const submenuItems = dropdown.locator('li[role="menuitem"]');
+            await expect(submenuItems.first(), `"${menuName}" dropdown should contain items`).toBeVisible();
+            const submenuCount = await submenuItems.count();
+            expect(submenuCount, `"${menuName}" dropdown item count`).toBeGreaterThan(0);
+
+            log.info(`Menu ${i + 1}/${menuItemCount} "${menuName}": dropdown opened with ${submenuCount} item(s)`);
+
+            // Close the dropdown again; tolerate Kendo keeping it open briefly.
+            await menuTrigger.click();
+            await dropdown.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
         }
-    ).toBe(true);
-
-    // Small pause after completing the scroll animation.
-    await page.waitForTimeout(800);
-
-    console.log('Successfully scrolled to the bottom.');
-
-    // Smoothly scroll back to the top.
-    await page.evaluate(() => {
-        window.scrollTo({
-            top: 0,
-            behavior: 'smooth'
-        });
     });
 
-    // Wait until the smooth scroll animation reaches the top.
-    await expect.poll(
-        async () => page.evaluate(() => window.scrollY),
-        {
-            timeout: 20000,
-            intervals: [250, 500, 750]
-        }
-    ).toBe(0);
-
-    // Allow the page to settle after scrolling.
-    await page.waitForTimeout(800);
-
-    console.log('Successfully scrolled back to the top.');
-
-    
     // ==========================================
-    // DASHBOARD MENU DROPDOWN SANITY CHECK
+    // MONITORING DASHBOARD - DEBUG LOG SEARCH
     // ==========================================
 
-    console.log('');
-    console.log('Starting Dashboard Menu Dropdown Sanity Check.');
+    await log.step('Monitoring Dashboard: open via Advanced menu', async () => {
+        await openAdminMenuLink(page, { menu: /^Advanced/i, linkName: 'Monitoring Dashboard' }, log);
 
-    // Locate all top-level menu items that have dropdowns.
-    const menuItems = page.locator(
-        '#menu > li[aria-haspopup="true"]'
-    );
+        await expect(page).toHaveURL(/\/monitoring\/dashboard/i);
+        await page.waitForLoadState('domcontentloaded');
+        log.info('Monitoring Dashboard page loaded');
+    });
 
-    const menuItemCount = await menuItems.count();
+    await log.step("Monitoring Dashboard: search the Debug Log for today's date", async () => {
+        const debugLogTab = page.getByRole('tab', { name: 'Debug Log', exact: true });
+        await expect(debugLogTab).toBeVisible();
+        await debugLogTab.click();
 
-    console.log(`Found ${menuItemCount} dropdown menu items.`);
+        log.info('Debug Log tab opened');
 
-    // Verify that the expected dropdown menu items exist.
-    expect(menuItemCount).toBe(8);
-
-    // Allow the dashboard navigation to settle.
-    await page.waitForTimeout(800);
-
-    // Iterate through each dropdown menu item.
-    for (let i = 0; i < menuItemCount; i++) {
-
-        const menuItem = menuItems.nth(i);
-
-        // Locate the clickable top-level menu trigger.
-        const menuTrigger = menuItem.locator(
-            ':scope > .k-link'
-        );
-
-        // Retrieve the menu item name.
-        const menuName = (
-            await menuTrigger.innerText()
-        ).trim().replace(/\s+/g, ' ');
-
-        console.log('');
-        console.log(`Checking menu: ${menuName}`);
-
-        // Locate the dropdown associated with this menu item.
-        const dropdown = menuItem.locator(
-            ':scope > ul.k-group, ' +
-            ':scope > .k-animation-container ul.k-group'
-        ).first();
-
-        // Ensure the menu trigger is visible and enabled.
-        await expect(menuTrigger).toBeVisible();
-        await expect(menuTrigger).toBeEnabled();
-
-        // Click the menu item to open its dropdown.
-        await menuTrigger.click();
-
-        console.log(`Clicked menu: ${menuName}`);
-
-        // Allow Kendo's dropdown animation to begin.
-        await page.waitForTimeout(400);
-
-        // Verify that the dropdown becomes visible.
-        await expect(dropdown).toBeVisible({
-            timeout: 10000
+        // Today's date (browser time zone) in MM/DD/YYYY format.
+        const currentDate = await page.evaluate(() => {
+            const today = new Date();
+            const month = String(today.getMonth() + 1).padStart(2, '0');
+            const day = String(today.getDate()).padStart(2, '0');
+            return `${month}/${day}/${today.getFullYear()}`;
         });
 
-        // Wait briefly for the dropdown animation to complete.
-        await page.waitForTimeout(600);
+        const fromDateInput = page.getByRole('combobox', { name: 'From Date' });
+        const toDateInput = page.getByRole('combobox', { name: 'To Date' });
 
-        // Verify that the dropdown contains menu items.
-        const submenuItems = dropdown.locator(
-            'li[role="menuitem"]'
-        );
+        await expect(fromDateInput).toBeVisible();
+        await expect(toDateInput).toBeVisible();
 
-        const submenuCount = await submenuItems.count();
+        await fromDateInput.fill(currentDate);
+        await fromDateInput.press('Tab');
+        await expect(fromDateInput).toHaveValue(currentDate);
 
-        expect(submenuCount).toBeGreaterThan(0);
+        await toDateInput.fill(currentDate);
+        await toDateInput.press('Tab');
+        await expect(toDateInput).toHaveValue(currentDate);
 
-        console.log(
-            `PASS: ${menuName} dropdown loaded successfully.`
-        );
+        log.info(`From Date and To Date set to ${currentDate}`);
 
-        console.log(
-            `Submenu items found: ${submenuCount}`
-        );
+        const searchButton = page.getByRole('button', { name: 'Search', exact: true });
+        await expect(searchButton).toBeVisible();
+        await expect(searchButton).toBeEnabled();
 
-        // Click the same menu trigger to close the dropdown.
-        await menuTrigger.click();
-
-        // Allow the closing animation to complete.
-        await page.waitForTimeout(500);
-
-        console.log(
-            `Closed dropdown: ${menuName}`
-        );
-    }
-
-    console.log('');
-    console.log('======================================');
-    console.log('DASHBOARD SANITY CHECK COMPLETED');
-    console.log('Scroll Check: PASS');
-    console.log('Menu Dropdown Check: PASS');
-    console.log('======================================');
-
-    
-    // ==========================================
-    // MONITORING DASHBOARD SANITY CHECK
-    // ==========================================
-
-    console.log('');
-    console.log('Starting Monitoring Dashboard Sanity Check.');
-
-    // Open the Advanced menu using the Kendo UI menu structure.
-    const advancedMenuItem = page.locator(
-        '#menu > li[aria-haspopup="true"]'
-    ).filter({
-        hasText: /^Advanced/i
+        const status = await clickAndWaitForServer(page, searchButton);
+        log.info(`Search request completed (HTTP ${status})`);
     });
 
-    const advancedMenuTrigger = advancedMenuItem.locator(
-        ':scope > .k-link'
-    );
+    // ==========================================
+    // MANAGE JOBS SEARCH
+    // ==========================================
 
-    await expect(advancedMenuTrigger).toBeVisible();
-    await expect(advancedMenuTrigger).toBeEnabled();
+    await log.step('Manage Jobs: open via Manage Employers menu', async () => {
+        await openAdminMenuLink(page, { menu: /^Manage Employers/, href: '/Content/ManageJobs' }, log);
 
-    await advancedMenuTrigger.click();
-
-    // Allow the dropdown animation to complete.
-    await page.waitForTimeout(700);
-
-    console.log('Opened Advanced menu.');
-
-    // Locate Monitoring Dashboard inside the Advanced dropdown.
-    const monitoringDashboardLink = advancedMenuItem.locator(
-        'a'
-    ).filter({
-        hasText: /^Monitoring Dashboard$/i
+        await expect(page).toHaveURL(/\/Content\/ManageJobs/i);
+        await page.waitForLoadState('domcontentloaded');
+        log.info('Manage Jobs page loaded');
     });
 
-    await expect(monitoringDashboardLink).toBeVisible({
-        timeout: 10000
+    await log.step('Manage Jobs: search by job headline', async () => {
+        const searchTerm = 'job';
+
+        const jobHeadlineInput = page.locator('#JobHeader');
+        await expect(jobHeadlineInput).toBeVisible();
+        await expect(jobHeadlineInput).toBeEnabled();
+        await jobHeadlineInput.fill(searchTerm);
+
+        log.info(`Job Headline set to "${searchTerm}"`);
+
+        const searchButton = page.locator('#BtnSearch');
+        await expect(searchButton).toBeVisible();
+        await expect(searchButton).toBeEnabled();
+
+        const status = await clickAndWaitForServer(page, searchButton);
+        log.info(`Search request completed (HTTP ${status})`);
     });
 
-    await monitoringDashboardLink.click();
-
-    console.log('Navigated to Monitoring Dashboard.');
-
-    // Verify navigation.
-    await expect(page).toHaveURL(/\/monitoring\/dashboard/i);
-
-    await page.waitForLoadState('domcontentloaded');
-
-    await page.waitForTimeout(1500);
-
-
     // ==========================================
-    // DEBUG LOG TAB
+    // MANAGE CONTENT BLOCKS SEARCH
     // ==========================================
 
-    console.log('');
-    console.log('Opening Debug Log tab.');
+    await log.step('Manage Content Blocks: open via Manage Content menu', async () => {
+        await openAdminMenuLink(page, { menu: /^Manage Content/, href: '/Content/ManageContentBlocks' }, log);
 
-    const debugLogTab = page.getByRole('tab', {
-        name: 'Debug Log',
-        exact: true
+        await expect(page).toHaveURL(/\/Content\/ManageContentBlocks/i);
+        await page.waitForLoadState('domcontentloaded');
+        log.info('Manage Content Blocks page loaded');
     });
 
-    await expect(debugLogTab).toBeVisible();
+    await log.step('Manage Content Blocks: search by title', async () => {
+        const searchItem = 'Release';
 
-    await debugLogTab.click();
+        // Title field: the first visible text input on the page.
+        const titleInput = page.locator('input[type="text"]:visible').first();
+        await expect(titleInput).toBeVisible();
+        await expect(titleInput).toBeEnabled();
+        await titleInput.fill(searchItem);
 
-    // Allow tab transition and UI rendering.
-    await page.waitForTimeout(800);
+        log.info(`Title set to "${searchItem}"`);
 
-    console.log('Debug Log tab opened.');
+        const searchButton = page.getByRole('button', { name: 'Search', exact: true });
+        await expect(searchButton).toBeVisible();
+        await expect(searchButton).toBeEnabled();
 
-    // ==========================================
-    // SET CURRENT DATE
-    // ==========================================
-
-    console.log('');
-    console.log('Setting current date in date filters.');
-
-    // Generate the current date in MM/DD/YYYY format.
-    const currentDate = await page.evaluate(() => {
-        const today = new Date();
-
-        const month = String(today.getMonth() + 1).padStart(2, '0');
-        const day = String(today.getDate()).padStart(2, '0');
-        const year = today.getFullYear();
-
-        return `${month}/${day}/${year}`;
+        const status = await clickAndWaitForServer(page, searchButton);
+        log.info(`Search request completed (HTTP ${status})`);
     });
 
-    console.log(`Current date: ${currentDate}`);
-
-    // Locate From Date and To Date fields.
-    const fromDateInput = page.getByRole('combobox', {
-        name: 'From Date'
-    });
-
-    const toDateInput = page.getByRole('combobox', {
-        name: 'To Date'
-    });
-
-    // Verify the date fields are available.
-    await expect(fromDateInput).toBeVisible();
-    await expect(toDateInput).toBeVisible();
-
-    // Set both dates to the current date.
-    await fromDateInput.fill(currentDate);
-    await fromDateInput.press('Tab');
-
-    await page.waitForTimeout(1000);
-
-    await toDateInput.fill(currentDate);
-    await toDateInput.press('Tab');
-
-    await page.waitForTimeout(1000);
-
-    // Verify that the selected dates are correct.
-    await expect(fromDateInput).toHaveValue(currentDate);
-    await expect(toDateInput).toHaveValue(currentDate);
-
-    console.log('From Date set successfully.');
-    console.log('To Date set successfully.');
-
-    // ==========================================
-    // SEARCH DEBUG LOGS
-    // ==========================================
-
-    console.log('');
-    console.log('Clicking Search.');
-
-    const searchButton = page.getByRole('button', {
-        name: 'Search',
-        exact: true
-    });
-
-    await expect(searchButton).toBeVisible();
-    await expect(searchButton).toBeEnabled();
-
-    await searchButton.click();
-
-    // Allow search request and results rendering.
-    await page.waitForTimeout(1500);
-
-    console.log('Monitoring Dashboard search completed.');
-
-    await page.waitForTimeout(2000);
-
-    console.log('');
-    console.log('======================================');
-    console.log('MONITORING DASHBOARD SANITY CHECK PASS');
-    console.log('======================================');
-
-    
-
-    // ==========================================
-    // MANAGE JOBS SEARCH SANITY CHECK
-    // ==========================================
-
-    console.log('');
-    console.log('Starting Manage Jobs Search Sanity Check.');
-
-    // Open Manage Employers menu.
-    const manageEmployersMenu = page.locator(
-        '#menu > li[aria-haspopup="true"]'
-    ).filter({
-        hasText: /^Manage Employers/
-    });
-
-    const manageEmployersTrigger = manageEmployersMenu.locator(
-        ':scope > .k-link'
-    );
-
-    await expect(manageEmployersTrigger).toBeVisible();
-    await manageEmployersTrigger.click();
-
-    // Allow the Kendo dropdown animation to complete.
-    await page.waitForTimeout(700);
-
-    console.log('Opened Manage Employers menu.');
-
-    // Navigate to Manage Jobs.
-    const manageJobsLink = manageEmployersMenu.locator(
-        'a[href="/Content/ManageJobs"]'
-    );
-
-    await expect(manageJobsLink).toBeVisible({
-        timeout: 10000
-    });
-
-    await manageJobsLink.click();
-
-    // Verify navigation to Manage Jobs.
-    await expect(page).toHaveURL(/\/Content\/ManageJobs/i);
-
-    await page.waitForLoadState('domcontentloaded');
-
-    // Allow the page UI to initialize.
-    await page.waitForTimeout(1500);
-
-    console.log('Navigated to Manage Jobs.');
-
-    // ==========================================
-    // PERFORM JOB SEARCH
-    // ==========================================
-
-    console.log('');
-    console.log('Starting Manage Jobs search.');
-
-    const searchTerm = 'job';
-
-    console.log(`Search term: ${searchTerm}`);
-
-    // Locate Job Headline search field.
-    const jobHeadlineInput = page.locator('#JobHeader');
-
-    await expect(jobHeadlineInput).toBeVisible();
-    await expect(jobHeadlineInput).toBeEnabled();
-
-    // Fill the search field.
-    await jobHeadlineInput.fill(searchTerm);
-
-    // Allow the input interaction to settle.
-    await page.waitForTimeout(500);
-
-    // Locate Search button.
-    const manageJobsSearchButton = page.locator('#BtnSearch');
-
-    await expect(manageJobsSearchButton).toBeVisible();
-    await expect(manageJobsSearchButton).toBeEnabled();
-
-    // Click Search.
-    await manageJobsSearchButton.click();
-
-    console.log('Clicked Manage Jobs Search.');
-
-    // Allow the search operation to begin.
-    await page.waitForTimeout(1500);
-
-    console.log('');
-    console.log('======================================');
-    console.log('MANAGE JOBS SEARCH SANITY CHECK PASS');
-    console.log('======================================');
-
-        
-    // ==========================================
-    // MANAGE CONTENT BLOCK SEARCH SANITY CHECK
-    // ==========================================
-
-    console.log('');
-    console.log('Starting Manage Content Block Search Sanity Check.');
-
-    // Open Manage Content menu.
-    const manageContentMenu = page.locator(
-        '#menu > li[aria-haspopup="true"]'
-    ).filter({
-        hasText: /^Manage Content/
-    });
-
-    const manageContentTrigger = manageContentMenu.locator(
-        ':scope > .k-link'
-    );
-
-    await expect(manageContentTrigger).toBeVisible();
-    await manageContentTrigger.click();
-
-    // Allow the Kendo dropdown animation to complete.
-    await page.waitForTimeout(700);
-
-    console.log('Opened Manage Content menu.');
-
-    // Navigate to Manage Content Blocks.
-    const manageContentBlocksLink = manageContentMenu.locator(
-        'a[href="/Content/ManageContentBlocks"]'
-    );
-
-    await expect(manageContentBlocksLink).toBeVisible({
-        timeout: 10000
-    });
-
-    await manageContentBlocksLink.click();
-
-    // Verify navigation.
-    await expect(page).toHaveURL(
-        /\/Content\/ManageContentBlocks/i
-    );
-
-    await page.waitForLoadState('domcontentloaded');
-
-    // Allow the page UI to initialize.
-    await page.waitForTimeout(1500);
-
-    console.log('Navigated to Manage Content Blocks.');
-
-    // ==========================================
-    // PERFORM CONTENT BLOCK SEARCH
-    // ==========================================
-
-    console.log('');
-    console.log('Starting Manage Content Block search.');
-
-    const searchItem = 'Release';
-
-    console.log(`Search item: ${searchItem}`);
-
-    // Locate the Title input field.
-const titleInput = page.locator(
-    'input[type="text"]:visible'
-).first();
-
-    await expect(titleInput).toBeVisible();
-    await expect(titleInput).toBeEnabled();
-
-    // Fill the search field.
-    await titleInput.fill(searchItem);
-
-    // Allow the input interaction to settle.
-    await page.waitForTimeout(500);
-
-    // Locate Search button.
-    const contentBlockSearchButton = page.getByRole('button', {
-        name: 'Search',
-        exact: true
-    });
-
-    await expect(contentBlockSearchButton).toBeVisible();
-    await expect(contentBlockSearchButton).toBeEnabled();
-
-    // Click Search.
-    await contentBlockSearchButton.click();
-
-    console.log('Clicked Manage Content Block Search.');
-
-    // Allow the search operation to begin.
-    await page.waitForTimeout(1500);
-
-    console.log('');
-    console.log('======================================');
-    console.log('MANAGE CONTENT BLOCK SEARCH CHECK PASS');
-    console.log('======================================');
-
-
+    log.finish('Checked: dashboard scroll, menu dropdowns, Monitoring Debug Log, Manage Jobs and Manage Content Blocks searches.');
 });
