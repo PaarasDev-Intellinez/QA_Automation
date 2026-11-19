@@ -6,4 +6,11 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+# Local Claude Code configuration
+CLAUDE.md
+.claude/
+docs/
+
+# Environment secrets
 .env
+.env.*

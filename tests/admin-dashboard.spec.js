@@ -1,67 +1,17 @@
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
-import { readFile, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
 
 test.setTimeout(180000);
 
-const OTP_FILE = resolve(process.cwd(), 'otp.txt');
-
 const isAdminDashboardUrl = url =>
-    url.hostname === 'pldevadmin.practicelink.com' &&
+    url.hostname === 'admin.practicelink.com' &&
     url.pathname.toLowerCase().includes('/dashboard/default');
-
-async function waitForOtpFromFile(timeoutMs = 120000) {
-    const startTime = Date.now();
-
-    console.log('');
-    console.log('======================================');
-    console.log('AUTH0 MFA VERIFICATION REQUIRED');
-    console.log('Waiting for OTP from otp.txt');
-    console.log('======================================');
-
-    while (Date.now() - startTime < timeoutMs) {
-        try {
-            const otp = (await readFile(OTP_FILE, 'utf8')).trim();
-
-            // Wait until the file contains a complete 6-digit OTP.
-            if (/^\d{6}$/.test(otp)) {
-                // Delete the file immediately after reading the OTP.
-                await rm(OTP_FILE, { force: true });
-
-                console.log('OTP received. Submitting MFA verification.');
-                return otp;
-            }
-        } catch (error) {
-            // File does not exist yet. Continue waiting.
-            if (error.code !== 'ENOENT') {
-                throw error;
-            }
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    await rm(OTP_FILE, { force: true });
-
-    throw new Error(
-        'Timed out waiting for the MFA OTP. No valid OTP was received.'
-    );
-}
 
 test('PracticeLink recruiter impersonation sanity test', async ({ page }) => {
 
-    // Verify required credentials.
-    if (!process.env.PL_USERNAME || !process.env.PL_PASSWORD) {
-        throw new Error('Test credentials are missing from the .env file.');
-    }
-
-    if (!process.env.CLIENT_ID) {
-        throw new Error('CLIENT_ID is missing from the .env file.');
-    }
-
-    // Remove any stale OTP file from a previous run.
-    await rm(OTP_FILE, { force: true });
+    // Credentials come from DevKit or, for standalone runs, from .env.
+    const { username, password } = await getRunInputs('username', 'password');
 
     // Capture browser JavaScript errors.
     page.on('pageerror', error => {
@@ -90,8 +40,8 @@ test('PracticeLink recruiter impersonation sanity test', async ({ page }) => {
     await expect(signInButton).toBeVisible();
 
     // Submit login credentials.
-    await usernameInput.fill(process.env.PL_USERNAME);
-    await passwordInput.fill(process.env.PL_PASSWORD);
+    await usernameInput.fill(username);
+    await passwordInput.fill(password);
     await signInButton.click();
 
     console.log('Submitted login credentials.');
@@ -116,11 +66,11 @@ test('PracticeLink recruiter impersonation sanity test', async ({ page }) => {
         }).then(() => 'mfa-required')
     ]);
 
-    // Handle MFA using the temporary OTP file.
+    // Handle MFA with the OTP entered in DevKit.
     if (authenticationResult === 'mfa-required') {
         await expect(otpInput).toBeVisible();
 
-        const otp = await waitForOtpFromFile();
+        const otp = await waitForOtp();
 
         await otpInput.fill(otp);
 

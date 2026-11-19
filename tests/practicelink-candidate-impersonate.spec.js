@@ -1,22 +1,19 @@
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
-import { readFile, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
 
 test.setTimeout(180000);
-
-const OTP_FILE = resolve(process.cwd(), 'otp.txt');
 
 // --------------------------------------------------
 // URL VALIDATION
 // --------------------------------------------------
 
 const isAdminDashboardUrl = url =>
-    url.hostname === 'pldevadmin.practicelink.com' &&
+    url.hostname === 'admin.practicelink.com' &&
     url.pathname.toLowerCase().includes('/dashboard/default');
 
 const isCandidateDashboardUrl = url =>
-    url.hostname === 'pljobsdev.practicelink.com' &&
+    url.hostname === 'jobs.practicelink.com' &&
     url.pathname.toLowerCase() === '/candidate/candidatedashboard';
 
 // --------------------------------------------------
@@ -25,48 +22,6 @@ const isCandidateDashboardUrl = url =>
 
 async function pause(page, duration = 700) {
     await page.waitForTimeout(duration);
-}
-
-// --------------------------------------------------
-// AUTH0 MFA OTP
-// --------------------------------------------------
-
-async function waitForOtpFromFile(timeoutMs = 120000) {
-    const startTime = Date.now();
-
-    console.log('');
-    console.log('======================================');
-    console.log('AUTH0 MFA VERIFICATION REQUIRED');
-    console.log('Waiting for OTP from otp.txt');
-    console.log('======================================');
-
-    while (Date.now() - startTime < timeoutMs) {
-        try {
-            const otp = (await readFile(OTP_FILE, 'utf8')).trim();
-
-            // Wait until the file contains a complete 6-digit OTP.
-            if (/^\d{6}$/.test(otp)) {
-                // Delete the file immediately after reading the OTP.
-                await rm(OTP_FILE, { force: true });
-
-                console.log('OTP received. Submitting MFA verification.');
-                return otp;
-            }
-        } catch (error) {
-            // File does not exist yet. Continue waiting.
-            if (error.code !== 'ENOENT') {
-                throw error;
-            }
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    await rm(OTP_FILE, { force: true });
-
-    throw new Error(
-        'Timed out waiting for the MFA OTP. No valid OTP was received.'
-    );
 }
 
 // --------------------------------------------------
@@ -161,23 +116,9 @@ async function verifyCandidateDashboardTabs(candidatePage) {
 
 test('PracticeLink candidate impersonation sanity test', async ({ page }) => {
 
-    // Verify required credentials.
-    if (!process.env.PL_USERNAME || !process.env.PL_PASSWORD) {
-        throw new Error('Test credentials are missing from the .env file.');
-    }
-
-    if (!process.env.CLIENT_ID) {
-        throw new Error('CLIENT_ID is missing from the .env file.');
-    }
-
-    if (!process.env.Candidate) {
-        throw new Error('Candidate is missing from the .env file.');
-    }
-
-    const candidateEmail = process.env.Candidate;
-
-    // Remove any stale OTP file from a previous run.
-    await rm(OTP_FILE, { force: true });
+    // Credentials and candidate email come from DevKit or, for standalone runs, from .env.
+    const { username, password, candidateEmail } =
+        await getRunInputs('username', 'password', 'candidateEmail');
 
     // Capture browser JavaScript errors.
     page.on('pageerror', error => {
@@ -216,10 +157,10 @@ test('PracticeLink candidate impersonation sanity test', async ({ page }) => {
     await expect(passwordInput).toBeVisible();
     await expect(signInButton).toBeVisible();
 
-    await usernameInput.fill(process.env.PL_USERNAME);
+    await usernameInput.fill(username);
     await pause(page, 300);
 
-    await passwordInput.fill(process.env.PL_PASSWORD);
+    await passwordInput.fill(password);
     await pause(page, 500);
 
     await signInButton.click();
@@ -256,7 +197,7 @@ test('PracticeLink candidate impersonation sanity test', async ({ page }) => {
     if (authenticationResult === 'mfa-required') {
         await expect(otpInput).toBeVisible();
 
-        const otp = await waitForOtpFromFile();
+        const otp = await waitForOtp();
 
         await otpInput.fill(otp);
         await pause(page, 500);
@@ -417,7 +358,7 @@ console.log('Opened Edit My Account.');
 
     await candidatePage.waitForURL(
         url =>
-            url.hostname === 'pljobsdev.practicelink.com' &&
+            url.hostname === 'jobs.practicelink.com' &&
             url.pathname.toLowerCase().includes('/candidate/mycandidateaccount'),
         { timeout: 60000 }
     );
@@ -458,7 +399,7 @@ console.log('Opened Edit My Account.');
     // Wait for redirect to complete.
     await candidatePage.waitForURL(
         url =>
-            url.hostname === 'pljobsdev.practicelink.com' &&
+            url.hostname === 'jobs.practicelink.com' &&
             url.pathname.toLowerCase().includes('/candidate/reviewcv'),
         { timeout: 60000 }
     );
@@ -495,7 +436,7 @@ console.log('Opened Edit My Account.');
     // ----------------------------------------------
 
     await candidatePage.waitForURL(
-    /https:\/\/dev-auth\.practicelink\.com\/u\/login/,
+    /https:\/\/auth\.practicelink\.com\/u\/login/,
     { timeout: 60000 }
 );
 

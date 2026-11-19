@@ -1,16 +1,28 @@
 
 import 'dotenv/config';
 import { test, expect } from '@playwright/test';
+import { isDevKitRun, getRunInputs, waitForOtp } from './helpers/devkit-bridge.js';
 
 test.setTimeout(90000);
 
+const ADMIN_HOSTNAME = 'admin.practicelink.com';
+
+const isAdminDashboardUrl = url =>
+    url.hostname.toLowerCase() === ADMIN_HOSTNAME &&
+    url.pathname.toLowerCase().includes('/dashboard/default');
+
 test('PracticeLink Admin login reaches Auth0 OTP page', async ({ page }) => {
-    // Verify that the required credentials are available.
-    if (!process.env.PL_USERNAME || !process.env.PL_PASSWORD) {
-        throw new Error(
-            'Test credentials are missing. Check PL_USERNAME and PL_PASSWORD.'
-        );
-    }
+    // DevKit run (named-pipe bridge) or standalone CLI run (.env).
+    // Throws early if the bridge configuration is partial or invalid.
+    const devKitRun = isDevKitRun();
+    console.log(
+        devKitRun
+            ? 'Execution mode: DevKit (OTP will be entered in DevKit).'
+            : 'Execution mode: standalone CLI (test ends at the OTP page).'
+    );
+
+    // Credentials come from DevKit or, for standalone runs, from .env.
+    const { username, password } = await getRunInputs('username', 'password');
 
     // Capture browser JavaScript errors.
     page.on('pageerror', error => {
@@ -43,8 +55,8 @@ test('PracticeLink Admin login reaches Auth0 OTP page', async ({ page }) => {
     console.log('Auth0 login form is visible.');
 
     // Enter credentials and submit.
-    await usernameInput.fill(process.env.PL_USERNAME);
-    await passwordInput.fill(process.env.PL_PASSWORD);
+    await usernameInput.fill(username);
+    await passwordInput.fill(password);
 
     await signInButton.click();
 
@@ -63,17 +75,41 @@ test('PracticeLink Admin login reaches Auth0 OTP page', async ({ page }) => {
         timeout: 60000
     });
 
-    console.log('');
-    console.log('========================================');
     console.log('AUTH0 OTP PAGE REACHED');
-    console.log('========================================');
-    console.log('The login credentials were submitted.');
-    console.log('The browser is now on the OTP verification page.');
-    console.log('This test will end without submitting an OTP.');
-    console.log('========================================');
 
-    // Verify that the OTP field is present.
-    await expect(otpInput).toBeVisible();
+    if (!devKitRun) {
+        // Standalone CLI run: reaching the OTP page is the success condition.
+        console.log('Standalone run complete. OTP was not submitted.');
+        return;
+    }
 
-    console.log('Initial login flow completed successfully.');
+    // Wait for the user to enter the OTP in DevKit.
+    // The OTP value is never logged.
+    const otp = await waitForOtp();
+    await otpInput.fill(otp);
+
+    const continueButton = page.getByRole('button', {
+        name: 'Continue',
+        exact: true
+    });
+
+    await expect(continueButton).toBeEnabled();
+    await continueButton.click();
+
+    console.log('MFA verification submitted.');
+
+    // Login is complete once the Admin dashboard loads.
+    await page.waitForURL(
+        url => isAdminDashboardUrl(url),
+        { timeout: 60000 }
+    );
+
+    await expect(page).toHaveURL(url => isAdminDashboardUrl(url));
+
+    // Dashboard-loaded indicator: the Admin main menu (same selector as admin-dashboard.spec.js).
+    // Visibility check only; this test performs no further navigation or actions.
+    await expect(page.locator('#menu')).toBeVisible({ timeout: 30000 });
+
+    console.log('MFA verification successful. Logged into PracticeLink Admin.');
+    console.log('Admin Dashboard loaded. Stopping here.');
 });

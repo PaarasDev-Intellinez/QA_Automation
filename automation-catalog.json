@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "scripts": [
+    {
+      "id": "admin-login-to-otp",
+      "icon": "login",
+      "name": "Admin Login to OTP",
+      "description": "Signs in to PracticeLink Admin and completes Auth0 MFA with the OTP entered in DevKit. Utility for verifying the login and OTP flow.",
+      "specFile": "tests/admin-login-to-otp.spec.js",
+      "inputs": [
+        { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 }
+      ]
+    },
+    {
+      "id": "admin-dashboard",
+      "icon": "dashboard",
+      "name": "Admin Dashboard Sanity",
+      "description": "Signs in to PracticeLink Admin and checks the dashboard, Monitoring, Manage Jobs and Manage Content Blocks pages.",
+      "specFile": "tests/admin-dashboard.spec.js",
+      "inputs": [
+        { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 }
+      ]
+    },
+    {
+      "id": "recruiter",
+      "icon": "recruiter",
+      "name": "Recruiter Impersonation Sanity",
+      "description": "Signs in to PracticeLink Admin, finds the employer by client ID and impersonates a recruiter to check the Employer Dashboard, menus and account pages (no changes are saved), then logs out.",
+      "specFile": "tests/practicelink-recruiter-impersonate.spec.js",
+      "inputs": [
+        { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "clientId", "label": "Client ID", "type": "text", "required": true, "sensitive": true, "maxLength": 64 }
+      ]
+    },
+    {
+      "id": "candidate",
+      "icon": "candidate",
+      "name": "Candidate Impersonation Sanity",
+      "description": "Signs in to PracticeLink Admin, finds the candidate by email and impersonates them to check the Candidate Dashboard tabs, My Candidate Account and Review CV pages, then logs out.",
+      "specFile": "tests/practicelink-candidate-impersonate.spec.js",
+      "inputs": [
+        { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 },
+        { "name": "candidateEmail", "label": "Candidate Email", "type": "email", "required": true, "sensitive": true, "maxLength": 254, "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" }
+      ]
+    }
+  ]
+}
