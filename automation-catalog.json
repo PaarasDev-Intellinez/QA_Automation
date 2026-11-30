@@ -46,6 +46,153 @@
         { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 },
         { "name": "candidateEmail", "label": "Candidate Email", "type": "email", "required": true, "sensitive": true, "maxLength": 254, "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" }
       ]
+    },
+    {
+      "id": "pl-basic-sanity",
+      "name": "Main Site Basic Sanity",
+      "description": "Public site: complete basic sanity check starting from the PracticeLink home page.",
+      "specFile": "tests/PLBasicsanity.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-homepage",
+      "name": "Main Site Home Page",
+      "description": "Public site: views the home page and clicks Profession, Specialty and Location.",
+      "specFile": "tests/PLHomepage.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-featured-employers",
+      "name": "Main Site Featured Employers",
+      "description": "Public site: opens a visible Featured Employer from the home page.",
+      "specFile": "tests/PLFeaturedemployers.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-find-jobs-with-filter",
+      "name": "Main Site Find Jobs with Filters",
+      "description": "Public site: Search Jobs, then Find Jobs by Zip, City, Profession and Specialty.",
+      "specFile": "tests/PLFindjobswithfilter.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-jsr-page-view",
+      "name": "Main Site Job Search Results View",
+      "description": "Public site: clicks Search Jobs, scrolls the results and clicks filters.",
+      "specFile": "tests/PLJSRPageview.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-grid-list-view",
+      "name": "Main Site Grid and List View",
+      "description": "Public site: switches between result views and scrolls the job search results.",
+      "specFile": "tests/PLGridviewlistview.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-pagination",
+      "name": "Main Site Pagination",
+      "description": "Public site: paginates job search results (page 2, last page, 50 per page).",
+      "specFile": "tests/PLpagination.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-job-detail-page",
+      "name": "Main Site Job Detail Page",
+      "description": "Public site: opens a featured job, scrolls the details and clicks Next.",
+      "specFile": "tests/PLJobDetailpage.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-employer-profile-page",
+      "name": "Main Site Employer Profile Page",
+      "description": "Public site: opens an available job's Employer profile and scrolls it.",
+      "specFile": "tests/PLemployerprofilepage.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-facility-page",
+      "name": "Main Site Facility Page",
+      "description": "Public site: opens an available job's Facility page and scrolls it.",
+      "specFile": "tests/PLFacilitypage.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-recruiter-page",
+      "name": "Main Site Recruiter Profile Page",
+      "description": "Public site: opens an available job's Recruiter profile and scrolls it.",
+      "specFile": "tests/PLRecruiterpage.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-employment-type",
+      "name": "Main Site Filter: Employment Type",
+      "description": "Public site: filters jobs by Employment Type, applies, then clears the search.",
+      "specFile": "tests/PLapplyfilterwithEmploymenttype.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-immigration-assistance",
+      "name": "Main Site Filter: Immigration Assistance",
+      "description": "Public site: filters jobs by Immigration Assistance, applies, then clears the search.",
+      "specFile": "tests/PLApplyfilterwithImmigrationassistance.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-loan-assistance",
+      "name": "Main Site Filter: Loan Assistance",
+      "description": "Public site: filters jobs by Loan Assistance and applies the filters.",
+      "specFile": "tests/PLApplyFilterwithloanassistance.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-organization",
+      "name": "Main Site Filter: Organization",
+      "description": "Public site: filters jobs by Organization, applies, then clears the search.",
+      "specFile": "tests/PLApplyfilterwithorganization.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-telemedicine",
+      "name": "Main Site Filter: Telemedicine Opportunity",
+      "description": "Public site: filters jobs by Telemedicine Opportunity, applies, then clears the search.",
+      "specFile": "tests/PLApplyfilterwithTelemedicineopportunity.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-practice-type",
+      "name": "Main Site Filter: Practice Type",
+      "description": "Public site: filters jobs by Practice Type and applies the filters.",
+      "specFile": "tests/PLfilterbypracticetype.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-recruitment-type",
+      "name": "Main Site Filter: Recruitment Type",
+      "description": "Public site: filters jobs by recruitment type (Employer Direct, Search Firm, Both).",
+      "specFile": "tests/PLFilterbyrecruitmenttype.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-filter-state-territory",
+      "name": "Main Site Filter: State/Territory",
+      "description": "Public site: filters jobs by State/Territory, applies, then clears the search.",
+      "specFile": "tests/PLsearchbystateTerritory.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-forgot-password",
+      "name": "Main Site Forgot Password",
+      "description": "Public site: opens Sign In, then Forgot Password, then returns to PracticeLink.",
+      "specFile": "tests/PLForgotpassword.spec.js",
+      "inputs": []
+    },
+    {
+      "id": "pl-signin-signup-view",
+      "name": "Main Site Sign In and Create Account View",
+      "description": "Public site: checks Create Account and Sign In navigation with empty fields.",
+      "specFile": "tests/PLsigninsignupview.spec.js",
+      "inputs": []
     }
   ]
 }

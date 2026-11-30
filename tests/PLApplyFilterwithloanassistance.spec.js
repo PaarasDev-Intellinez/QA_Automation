@@ -1,0 +1,78 @@
+// practicelink-loan-assistance.spec.js
+// Opens the PracticeLink job search results page and filters by Loan Assistance:
+// opens the Loan Assistance filter, checks the two loan assistance checkboxes,
+// then applies the filters.
+// - 3.5 second gap before each action so you can watch what happens
+// - Runs in a maximized Chromium window
+//
+// Run:  npx playwright test practicelink-loan-assistance.spec.js --project=chromium --headed
+
+const { test, expect } = require('@playwright/test');
+
+// Gap between actions so you can follow along
+const GAP_MS = 3500;
+
+async function gap(page, label) {
+  console.log(`Waiting ${GAP_MS / 1000}s before: ${label}`);
+  await page.waitForTimeout(GAP_MS);
+}
+
+test('filter jobs by Loan Assistance and apply filters', async ({ playwright }) => {
+  test.setTimeout(120000);
+
+  // Separate browser so the window is truly maximized and we avoid the
+  // "deviceScaleFactor not supported with null viewport" error from device presets.
+  const browser = await playwright.chromium.launch({
+    headless: false,
+    args: ['--start-maximized'],
+  });
+  const context = await browser.newContext({
+    viewport: null,
+    deviceScaleFactor: undefined,
+    isMobile: false,
+  });
+  const page = await context.newPage();
+
+  try {
+    // 1) Open the job search results page
+    await page.goto('https://jobs.practicelink.com/jobboard/jobsearchresults?', {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000,
+    });
+    await expect(page).toHaveURL(/jobboard\/jobsearchresults/i);
+    console.log('Opened the job search results page.');
+
+    // 2) Open the Loan Assistance filter
+    const loanAssistanceButton = page.getByRole('button', { name: 'Loan Assistance' });
+    await loanAssistanceButton.waitFor({ state: 'visible', timeout: 15000 });
+    await gap(page, 'clicking "Loan Assistance"');
+    await loanAssistanceButton.click();
+    console.log('Clicked "Loan Assistance".');
+
+    // 3) Check the loan assistance checkboxes
+    const checkboxIds = [
+      '#chk_5609_LoanAssistance',
+      '#chk_-1_LoanAssistance',
+    ];
+    for (const id of checkboxIds) {
+      await gap(page, `checking loan assistance checkbox ${id}`);
+      const checkbox = page.locator(id);
+      await checkbox.waitFor({ state: 'attached', timeout: 15000 });
+      await checkbox.check();
+      console.log(`Checked loan assistance checkbox ${id}.`);
+    }
+
+    // 4) Apply the filters
+    const applyFilters = page.getByRole('button', { name: 'Apply Filters' });
+    await gap(page, 'clicking "Apply Filters"');
+    await applyFilters.click();
+    console.log('Clicked "Apply Filters".');
+
+    // 5) Short final pause so you can see the filtered results
+    await page.waitForTimeout(3000);
+    console.log('Loan Assistance filter flow finished.');
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+});
