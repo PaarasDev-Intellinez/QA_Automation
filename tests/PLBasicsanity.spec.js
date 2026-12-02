@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
+import { isDevKitRun } from './helpers/devkit-bridge.js';
+import { createRunLog } from './helpers/run-log.js';
 
-// npx playwright test practicelink-sanity-v2.spec.js --project=chromium --workers=1 --retries=0
+// npx playwright test tests/PLBasicsanity.spec.js --project=chromium --workers=1 --retries=0
+// Runs headless by default (the browser comes from the Playwright config, like the
+// Admin specs); add --headed to watch it.
 // Relaxed 15-minute safety timeout; no artificial five-minute cut-off.
 // Security blocks, unavailable required links and failed checks remain failures.
 // Sign-up/sign-in cover empty-field validation only: no accounts or emails created.
@@ -200,7 +204,7 @@ async function markSuggestion(page, preferredSource, anySource, phase) {
     return '';
   }, { preferredSource, anySource, phase });
 }
-async function location(page, text) {
+async function location(page, text, log) {
   const input = page.getByRole('textbox', { name: 'City and State, or Postal Code' });
   const preferred = (LOCATION_PREFERRED[text] || new RegExp(text, 'i')).source;
   const any = (LOCATION_ANY[text] || new RegExp(text, 'i')).source;
@@ -228,13 +232,13 @@ async function location(page, text) {
       if (attempt === 2) throw error;
     });
   }
-  console.log(`Location ${text}: selecting "${picked}"`);
+  log.info(`Location ${text}: selecting "${picked}"`);
   await pause(page);
   const option = page.locator('[data-pl-suggestion]').first();
   await option.hover().catch(() => {});
   await option.click();
   await expect(input).not.toHaveValue('');
-  console.log(`Location field now: ${await input.inputValue()}`);
+  log.info(`Location field now: ${await input.inputValue()}`);
   await pause(page);
   await findJobs(page);
 }
@@ -296,32 +300,40 @@ const FILTERS = [
 ];
 
 test.describe.configure({ retries: 0 });
-test('PracticeLink complete basic sanity from Home', async ({ playwright }) => {
+// Headless/headed comes from the Playwright config and the --headed flag. A fixed
+// desktop-sized viewport replaces the old maximized window so layouts match in both modes.
+test.use({ viewport: { width: 1920, height: 1080 } });
+test('PracticeLink complete basic sanity from Home', async ({ context, page, headless }) => {
   test.setTimeout(MAX_RUN_MS);
   const started = Date.now();
   const failures = [];
   const completed = [];
-  const browser = await playwright.chromium.launch({ headless: false, args: ['--start-maximized'] });
-  try {
-    const context = await browser.newContext({ viewport: null, deviceScaleFactor: undefined, isMobile: false, hasTouch: false });
+  const failedSteps = [];
+  const log = createRunLog('Main Site Basic Sanity');
+  log.start({
+    Target: HOME,
+    Mode: isDevKitRun() ? 'DevKit (public site; no inputs)' : 'Standalone CLI (public site; no inputs)',
+    Browser: headless ? 'Chromium (headless)' : 'Chromium (headed)',
+  });
+  { // Block kept from the former try/finally; the context fixture now closes the browser.
     context.setDefaultTimeout(CONTROL_MS);
     context.setDefaultNavigationTimeout(45000);
-    const base = await context.newPage();
+    const base = page;
     let results = base;
     async function step(name, action) {
       // Stop explicitly with missing coverage, never silently skip to a pass.
       if (Date.now() - started > MAX_RUN_MS - 30000) throw new Error(`Safety timeout nearly exhausted; unfinished: ${name}. Completed: ${completed.join(', ')}`);
-      await test.step(name, async () => {
-        try { await action(); completed.push(name); console.log(`PASS: ${name}`); }
-        catch (error) {
-          failures.push(`${name}: ${error.message}`);
-          console.error(`FAIL: ${name}: ${error.message}`);
-          const active = context.pages().filter(p => !p.isClosed()).at(-1);
-          if (active) await test.info().attach(`${name.replace(/[^a-z0-9]/gi, '-').slice(0, 80)}.png`, {
-            body: await active.screenshot(), contentType: 'image/png',
-          }).catch(() => {});
-        }
-      });
+      // A failed step is recorded and the run continues; the final check fails the test.
+      try { await log.step(name, action); completed.push(name); }
+      catch (error) {
+        failures.push(`${name}: ${error.message}`);
+        failedSteps.push(name);
+        log.info(`Error: ${String(error && error.message).split('\n')[0].slice(0, 300)}`);
+        const active = context.pages().filter(p => !p.isClosed()).at(-1);
+        if (active) await test.info().attach(`${name.replace(/[^a-z0-9]/gi, '-').slice(0, 80)}.png`, {
+          body: await active.screenshot(), contentType: 'image/png',
+        }).catch(() => {});
+      }
     }
     async function resetResults() {
       if (results.isClosed()) results = await context.newPage();
@@ -329,8 +341,12 @@ test('PracticeLink complete basic sanity from Home', async ({ playwright }) => {
       await ready(results);
       await show(results);
     }
-    await base.goto(HOME, { waitUntil: 'domcontentloaded' });
-    await ready(base);
+    // Without the home page nothing else can run, so this step stops the run on failure.
+    await log.step('Open the PracticeLink home page', async () => {
+      await base.goto(HOME, { waitUntil: 'domcontentloaded' });
+      await ready(base);
+      log.info(`Home page loaded: ${base.url()}`);
+    });
     await step('Home scroll and Profession / Specialty / Location controls', async () => {
       await show(base);
       await click(base.getByTestId('professions-dropdown')); await pause(base); await base.keyboard.press('Escape');
@@ -403,7 +419,7 @@ test('PracticeLink complete basic sanity from Home', async ({ playwright }) => {
     });
     await resetResults();
     for (const text of ['998', 'New York']) await step(`Location ${text}: choose suggestion and Find Jobs`, async () => {
-      await location(results, text);
+      await location(results, text, log);
     });
     await resetResults();
     await step('Profession / Specialty / Keyword / Find Jobs', async () => {
@@ -532,8 +548,10 @@ test('PracticeLink complete basic sanity from Home', async ({ playwright }) => {
       body: Buffer.from(JSON.stringify({ elapsedSeconds: (Date.now() - started) / 1000, completed, failures }, null, 2)),
       contentType: 'application/json',
     });
+    if (failures.length) {
+      log.warn(`${failedSteps.length} of ${completed.length + failedSteps.length} checked flow(s) failed: ${failedSteps.join('; ')}`);
+    }
     expect(failures, 'Every sanity flow must pass; see named steps and summary').toEqual([]);
-  } finally {
-    await browser.close();
+    log.finish('Checked: home controls, featured employer, search, sign-in/sign-up/forgot password, location, profession/specialty, recruitment types, filters, grid/list views, pagination, featured job, job details, Next job and profile pages.');
   }
 });

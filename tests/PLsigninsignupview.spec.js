@@ -1,158 +1,109 @@
 import { test, expect } from '@playwright/test';
+import {
+  CONTROL_MS, MAIN_SITE_VIEWPORT, RESULTS_URL, click, openResultsPage, pageWithControl, pause, scrollPage,
+  startMainSiteRun,
+} from './helpers/main-site.js';
 
-// Run: npx playwright test practicelink-create-account-sign-in-v2.spec.js --project=chromium
-const CLICK_GAP_MS = 2500;
+// Public site, no inputs: checks Create Account and Sign In navigation with
+// EMPTY fields only. Nothing is typed, so no account is created and no sign-in
+// is attempted; the empty submits must show validation.
+// npx playwright test tests/PLsigninsignupview.spec.js --project=chromium   (add --headed to watch)
 
-// Scroll the document or its largest visible scrolling panel.
-// Short pages without overflow cannot visibly scroll at a maximized size.
-async function smoothPageScroll(page) {
-  await page.evaluate(async () => {
-    const root = document.scrollingElement;
-    if (!root) throw new Error('Page has no scrolling element.');
-    const candidates = [root, ...document.querySelectorAll('body *')];
-    let target = root;
-    let bestArea = 0;
-    for (const el of candidates) {
-      const rect = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      const visibleWidth = Math.max(0, Math.min(rect.right, innerWidth) - Math.max(rect.left, 0));
-      const visibleHeight = Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0));
-      const canScroll = el === root || /auto|scroll/.test(style.overflowY);
-      const area = el === root ? innerWidth * innerHeight : visibleWidth * visibleHeight;
-      if (canScroll && el.scrollHeight > el.clientHeight + 2 && area > bestArea) {
-        target = el;
-        bestArea = area;
-      }
-    }
-    if (target.scrollHeight <= target.clientHeight + 2) {
-      console.log('No scroll needed: this page fits within the window.');
-      return;
-    }
-    const oldBehavior = target.style.scrollBehavior;
-    const oldSnap = target.style.scrollSnapType;
-    target.style.scrollBehavior = 'auto';
-    target.style.scrollSnapType = 'none';
-    const animate = (down) => new Promise(resolve => {
-      const start = performance.now();
-      const initial = target.scrollTop;
-      function frame(now) {
-        const progress = Math.min((now - start) / 2500, 1);
-        const eased = (1 - Math.cos(Math.PI * progress)) / 2;
-        const end = down ? target.scrollHeight - target.clientHeight : 0;
-        target.scrollTop = initial + (end - initial) * eased;
-        if (progress < 1) requestAnimationFrame(frame);
-        else resolve();
-      }
-      requestAnimationFrame(frame);
-    });
-    try {
-      target.scrollTop = 0;
-      await animate(true);
-      await animate(false);
-    } finally {
-      target.style.scrollBehavior = oldBehavior;
-      target.style.scrollSnapType = oldSnap;
-    }
+test.use({ viewport: MAIN_SITE_VIEWPORT });
+
+/** Clicks each named textbox and checks it is still empty. */
+async function focusEmptyFields(page, names, log) {
+  for (const name of names) {
+    const input = page.getByRole('textbox', { name, exact: true });
+    await click(input);
+    await expect(input).toBeEmpty();
+    log.info(`${name}: focused, left empty`);
+    await pause(page);
+  }
+}
+
+/** Waits for invalid fields or a validation alert after an empty submit. */
+async function expectValidation(page, message) {
+  await expect.poll(async () =>
+    await page.locator('input:invalid, [aria-invalid="true"], [role="alert"]').filter({ visible: true }).count(),
+  { timeout: CONTROL_MS, message }).toBeGreaterThan(0);
+}
+
+test('Create Account and Sign In empty-field navigation', async ({ context, page, headless }) => {
+  test.setTimeout(5 * 60 * 1000);
+  const log = startMainSiteRun('Main Site Sign In and Create Account View', { context, headless, target: RESULTS_URL });
+
+  await openResultsPage(page, log);
+
+  await log.step('Scroll the job search results', async () => {
+    await scrollPage(page, log, 'results page');
   });
-}
 
-async function pageWithControl(context, role, name, exact = true) {
-  let selectedPage;
-  await expect.poll(async () => {
-    for (const candidate of [...context.pages()].reverse()) {
-      if (candidate.isClosed()) continue;
-      if (await candidate.getByRole(role, { name, exact }).isVisible()) {
-        selectedPage = candidate;
-        return true;
-      }
-    }
-    return false;
-  }, { timeout: 30000, message: `Expected ${name} to appear` }).toBe(true);
-  if (!selectedPage) throw new Error(`No open page contains ${name}.`);
-  await selectedPage.bringToFront();
-  return selectedPage;
-}
-
-async function clickAndPause(page, role, name, exact = true) {
-  const control = page.getByRole(role, { name, exact });
-  await expect(control).toBeVisible();
-  await control.scrollIntoViewIfNeeded();
-  console.log(`Clicking: ${name}`);
-  await control.click();
-  // Viewing delay only; assertions handle readiness, not this pause.
-  if (!page.isClosed()) await page.waitForTimeout(CLICK_GAP_MS);
-}
-
-test('Create Account and Sign In empty-field navigation', async ({ playwright }) => {
-  test.setTimeout(210000);
-  // Separate browser prevents inherited Desktop Chrome preset conflicts.
-  const browser = await playwright.chromium.launch({
-    headless: false,
-    args: ['--start-maximized'],
+  const signIn = await log.step('Open Sign In', async () => {
+    await click(page.getByRole('link', { name: 'SIGN IN', exact: true }));
+    const auth = await pageWithControl(context, 'link', 'Create an Account');
+    log.info(`Sign-in screen: ${auth.url()}`);
+    await scrollPage(auth, log, 'sign-in screen');
+    return auth;
   });
-  try {
-    const context = await browser.newContext({
-      viewport: null,
-      deviceScaleFactor: undefined,
-      isMobile: false,
-      hasTouch: false,
-    });
-    context.setDefaultTimeout(30000);
-    context.setDefaultNavigationTimeout(45000);
-    let page = await context.newPage();
-    await page.goto('https://jobs.practicelink.com/jobboard/jobsearchresults?', {
-      waitUntil: 'domcontentloaded',
-    });
 
-    await expect(page.getByRole('link', { name: 'SIGN IN', exact: true })).toBeVisible();
-    await smoothPageScroll(page);
-    await clickAndPause(page, 'link', 'SIGN IN');
-    page = await pageWithControl(context, 'link', 'Create an Account');
-    await smoothPageScroll(page);
-    await clickAndPause(page, 'link', 'Create an Account');
-    page = await pageWithControl(context, 'textbox', 'Email address');
-    await smoothPageScroll(page);
+  const signUp = await log.step('Open Create an Account', async () => {
+    await click(signIn.getByRole('link', { name: 'Create an Account', exact: true }));
+    const auth = await pageWithControl(context, 'textbox', 'Email address');
+    log.info(`Create Account screen: ${auth.url()}`);
+    await scrollPage(auth, log, 'Create Account screen');
+    return auth;
+  });
 
-    await clickAndPause(page, 'textbox', 'Email address');
-    await clickAndPause(page, 'textbox', 'Phone number');
-    await clickAndPause(page, 'textbox', 'Password');
-    // Fields remain empty, as in your recording: no account is created.
-    await clickAndPause(page, 'button', 'Continue');
+  await log.step('Create Account: Continue with empty fields shows validation', async () => {
+    await focusEmptyFields(signUp, ['Email address', 'Phone number', 'Password'], log);
+    await click(signUp.getByRole('button', { name: 'Continue', exact: true }));
+    await expect(signUp.getByRole('textbox', { name: 'Email address', exact: true })).toBeVisible();
+    await expectValidation(signUp, 'Empty Create Account must show invalid fields or a validation alert');
+    log.info('Validation shown; no account created');
+    await pause(signUp);
+  });
 
-    page = await pageWithControl(context, 'link', 'Log in');
-    await clickAndPause(page, 'link', 'Log in');
-    page = await pageWithControl(context, 'textbox', 'Username or Email address');
-    await smoothPageScroll(page);
-    await clickAndPause(page, 'textbox', 'Username or Email address');
-    await clickAndPause(page, 'textbox', 'Password');
-    // No credentials are entered; this is not a successful-login test.
-    await clickAndPause(page, 'button', 'SIGN IN');
+  const login = await log.step('Go to Log in', async () => {
+    await click(signUp.getByRole('link', { name: 'Log in', exact: true }));
+    const auth = await pageWithControl(context, 'textbox', 'Username or Email address');
+    log.info(`Log in screen: ${auth.url()}`);
+    await scrollPage(auth, log, 'Log in screen');
+    return auth;
+  });
 
-    page = await pageWithControl(context, 'link', '← Back to PracticeLink.com');
-    const returnSource = page;
+  await log.step('Sign In with empty fields shows validation', async () => {
+    await focusEmptyFields(login, ['Username or Email address', 'Password'], log);
+    await click(login.getByRole('button', { name: 'SIGN IN', exact: true }));
+    await expect(login.getByRole('textbox', { name: 'Username or Email address', exact: true })).toBeVisible();
+    await expectValidation(login, 'Empty Sign In must show invalid fields or a validation alert');
+    log.info('Validation shown; no sign-in attempted');
+    await pause(login);
+  });
+
+  await log.step('Click Back to PracticeLink.com', async () => {
+    const back = await pageWithControl(context, 'link', '← Back to PracticeLink.com');
     const existingPages = new Set(context.pages());
-    await clickAndPause(page, 'link', '← Back to PracticeLink.com');
-
+    await click(back.getByRole('link', { name: '← Back to PracticeLink.com', exact: true }));
     // Check the returned screen rather than assuming a URL/domain change.
-    let returnedPage;
+    let returned;
     await expect.poll(async () => {
       for (const candidate of [...context.pages()].reverse()) {
         if (candidate.isClosed()) continue;
-        if (!returnSource.isClosed() && candidate !== returnSource && existingPages.has(candidate)) continue;
-        const homepage = candidate.getByRole('button', { name: 'search jobs', exact: true });
-        const resultsPage = candidate.getByRole('link', { name: 'SIGN IN', exact: true });
-        if (await homepage.isVisible() || await resultsPage.isVisible()) {
-          returnedPage = candidate;
+        if (!back.isClosed() && candidate !== back && existingPages.has(candidate)) continue;
+        if (await candidate.getByRole('button', { name: 'search jobs', exact: true }).isVisible() ||
+            await candidate.getByRole('link', { name: 'SIGN IN', exact: true }).isVisible()) {
+          returned = candidate;
           return true;
         }
       }
       return false;
-    }, { timeout: 30000, message: 'Expected the PracticeLink home or results screen' }).toBe(true);
-    if (!returnedPage) throw new Error('The expected PracticeLink screen did not appear.');
-    await returnedPage.bringToFront();
-    await smoothPageScroll(returnedPage);
-    await returnedPage.waitForTimeout(CLICK_GAP_MS);
-  } finally {
-    await browser.close();
-  }
+    }, { timeout: CONTROL_MS, message: 'Expected the PracticeLink home or results screen' }).toBe(true);
+    if (!returned) throw new Error('The expected PracticeLink screen did not appear.');
+    await returned.bringToFront();
+    log.info(`Returned to: ${returned.url()}`);
+    await scrollPage(returned, log, 'PracticeLink page');
+  });
+
+  log.finish('Checked: Sign In and Create Account navigation with empty-field validation (nothing submitted).');
 });

@@ -1,89 +1,41 @@
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
+import {
+  MAIN_SITE_VIEWPORT, RESULTS_URL, click, logResults, openResultsPage, scrollPage, startMainSiteRun, submitResults,
+} from './helpers/main-site.js';
 
-// PracticeLink job results — pagination: page 2, Last page, and 50 per page.
-// Real mouse-wheel scrolling so movement is visible on screen.
+// Public site, no inputs: paginates the job search results (page 2, Last page,
+// 50 per page) and scrolls each page. Each click must load a new results document.
+// npx playwright test tests/PLpagination.spec.js --project=chromium   (add --headed to watch)
 
-const RESULTS_URL = 'https://jobs.practicelink.com/jobboard/jobsearchresults?';
-const GAP_MS = 3500;          // pause before each action so you can watch
-const SCROLL_STEP = 400;      // px per wheel turn
-const SCROLL_PAUSE_MS = 120;  // pause between wheel turns
+test.use({ viewport: MAIN_SITE_VIEWPORT });
 
+test('paginate results: page 2, Last page, and 50 per page', async ({ context, page, headless }) => {
+  test.setTimeout(5 * 60 * 1000);
+  const log = startMainSiteRun('Main Site Pagination', { context, headless, target: RESULTS_URL });
 
-test.setTimeout(180000);
+  await openResultsPage(page, log);
 
-async function pause(page, label) {
-  console.log(label);
-  await page.waitForTimeout(GAP_MS);
-}
+  await log.step('Scroll the first results page', async () => {
+    await scrollPage(page, log, 'first results page');
+  });
 
-// Scroll with the real mouse wheel (visible on screen), top -> bottom -> top.
-async function wheelScroll(page, label) {
-  console.log(label);
-  await page.mouse.move(640, 500);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(500);
+  await log.step('Go to page 2', async () => {
+    await submitResults(page, page.locator('#pagingTop').getByRole('link', { name: '2', exact: true }));
+    log.info(`Now on: ${page.url()}`);
+    await logResults(page, log);
+  });
 
-  const height = await page.evaluate(() =>
-    Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
-  );
+  await log.step('Go to the Last page', async () => {
+    await submitResults(page, page.getByRole('link', { name: 'Last', exact: true }).nth(1));
+    log.info(`Now on: ${page.url()}`);
+  });
 
-  // Down
-  let pos = 0;
-  while (pos < height) {
-    await page.mouse.wheel(0, SCROLL_STEP);
-    await page.waitForTimeout(SCROLL_PAUSE_MS);
-    pos += SCROLL_STEP;
-  }
-  console.log('Reached bottom of page');
-  await page.waitForTimeout(1500);
+  await log.step('Show 50 results per page', async () => {
+    await click(page.locator('#select2-true-container'));
+    await submitResults(page, page.getByRole('treeitem', { name: '50', exact: true }));
+    log.info(`Now on: ${page.url()}`);
+    await logResults(page, log);
+  });
 
-  // Back up
-  while (pos > 0) {
-    await page.mouse.wheel(0, -SCROLL_STEP);
-    await page.waitForTimeout(SCROLL_PAUSE_MS);
-    pos -= SCROLL_STEP;
-  }
-  console.log('Back at top of page');
-  await page.waitForTimeout(800);
-}
-
-test('paginate results: page 2, Last page, and 50 per page', async ({ playwright }) => {
-  // Own maximized browser (avoids the device preset's deviceScaleFactor conflict)
-  const browser = await playwright.chromium.launch({ headless: false, args: ['--start-maximized'] });
-  const context = await browser.newContext({ viewport: null, deviceScaleFactor: undefined, isMobile: false, hasTouch: false });
-  const page = await context.newPage();
-  try {
-  await page.goto(RESULTS_URL, { waitUntil: 'domcontentloaded' });
-  await expect(page).toHaveTitle(/job/i);
-  console.log('Results page loaded');
-
-  await wheelScroll(page, 'Scrolling the first results page...');
-
-  // 1) Go to page 2
-  await pause(page, 'Clicking page "2" in the top pager...');
-  await page.locator('#pagingTop').getByRole('link', { name: '2' }).click();
-  await page.waitForLoadState('domcontentloaded');
-  console.log('Now on page 2');
-  await wheelScroll(page, 'Scrolling page 2...');
-
-  // 2) Jump to the Last page
-  await pause(page, 'Clicking "Last" to jump to the final page...');
-  await page.getByRole('link', { name: 'Last' }).nth(1).click();
-  await page.waitForLoadState('domcontentloaded');
-  console.log('Now on the last page');
-  await wheelScroll(page, 'Scrolling the last page...');
-
-  // 3) Change page size to 50
-  await pause(page, 'Opening the "per page" dropdown...');
-  await page.locator('#select2-true-container').click();
-  await pause(page, 'Selecting "50" per page...');
-  await page.getByRole('treeitem', { name: '50' }).click();
-  await page.waitForLoadState('domcontentloaded');
-  console.log('Page size set to 50');
-  await wheelScroll(page, 'Scrolling with 50 results per page...');
-
-  console.log('Done — pagination flow finished.');
-  } finally {
-    await browser.close();
-  }
+  log.finish('Paginated the results (page 2, Last page, 50 per page) and scrolled each page.');
 });

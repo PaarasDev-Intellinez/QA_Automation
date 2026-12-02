@@ -49,6 +49,7 @@
     },
     {
       "id": "pl-basic-sanity",
+      "icon": "public-site",
       "name": "Main Site Basic Sanity",
       "description": "Public site: complete basic sanity check starting from the PracticeLink home page.",
       "specFile": "tests/PLBasicsanity.spec.js",
@@ -56,6 +57,7 @@
     },
     {
       "id": "pl-homepage",
+      "icon": "public-site",
       "name": "Main Site Home Page",
       "description": "Public site: views the home page and clicks Profession, Specialty and Location.",
       "specFile": "tests/PLHomepage.spec.js",
@@ -63,13 +65,15 @@
     },
     {
       "id": "pl-featured-employers",
+      "icon": "public-site",
       "name": "Main Site Featured Employers",
-      "description": "Public site: opens a visible Featured Employer from the home page.",
+      "description": "Public site: opens any visible Featured Employer from the home page and scrolls its profile.",
       "specFile": "tests/PLFeaturedemployers.spec.js",
       "inputs": []
     },
     {
       "id": "pl-find-jobs-with-filter",
+      "icon": "public-site",
       "name": "Main Site Find Jobs with Filters",
       "description": "Public site: Search Jobs, then Find Jobs by Zip, City, Profession and Specialty.",
       "specFile": "tests/PLFindjobswithfilter.spec.js",
@@ -77,6 +81,7 @@
     },
     {
       "id": "pl-jsr-page-view",
+      "icon": "public-site",
       "name": "Main Site Job Search Results View",
       "description": "Public site: clicks Search Jobs, scrolls the results and clicks filters.",
       "specFile": "tests/PLJSRPageview.spec.js",
@@ -84,6 +89,7 @@
     },
     {
       "id": "pl-grid-list-view",
+      "icon": "public-site",
       "name": "Main Site Grid and List View",
       "description": "Public site: switches between result views and scrolls the job search results.",
       "specFile": "tests/PLGridviewlistview.spec.js",
@@ -91,6 +97,7 @@
     },
     {
       "id": "pl-pagination",
+      "icon": "public-site",
       "name": "Main Site Pagination",
       "description": "Public site: paginates job search results (page 2, last page, 50 per page).",
       "specFile": "tests/PLpagination.spec.js",
@@ -98,34 +105,39 @@
     },
     {
       "id": "pl-job-detail-page",
+      "icon": "public-site",
       "name": "Main Site Job Detail Page",
-      "description": "Public site: opens a featured job, scrolls the details and clicks Next.",
+      "description": "Public site: opens an available featured job, scrolls the details, then opens and scrolls the next job.",
       "specFile": "tests/PLJobDetailpage.spec.js",
       "inputs": []
     },
     {
       "id": "pl-employer-profile-page",
+      "icon": "public-site",
       "name": "Main Site Employer Profile Page",
-      "description": "Public site: opens an available job's Employer profile and scrolls it.",
+      "description": "Public site: finds an available job with an Employer link, opens the Employer profile and scrolls it.",
       "specFile": "tests/PLemployerprofilepage.spec.js",
       "inputs": []
     },
     {
       "id": "pl-facility-page",
+      "icon": "public-site",
       "name": "Main Site Facility Page",
-      "description": "Public site: opens an available job's Facility page and scrolls it.",
+      "description": "Public site: finds an available job with a Facility link, opens the Facility page and scrolls it.",
       "specFile": "tests/PLFacilitypage.spec.js",
       "inputs": []
     },
     {
       "id": "pl-recruiter-page",
+      "icon": "public-site",
       "name": "Main Site Recruiter Profile Page",
-      "description": "Public site: opens an available job's Recruiter profile and scrolls it.",
+      "description": "Public site: finds an available job with a Recruiter link, opens the Recruiter profile and scrolls it.",
       "specFile": "tests/PLRecruiterpage.spec.js",
       "inputs": []
     },
     {
       "id": "pl-filter-employment-type",
+      "icon": "public-site",
       "name": "Main Site Filter: Employment Type",
       "description": "Public site: filters jobs by Employment Type, applies, then clears the search.",
       "specFile": "tests/PLapplyfilterwithEmploymenttype.spec.js",
@@ -133,6 +145,7 @@
     },
     {
       "id": "pl-filter-immigration-assistance",
+      "icon": "public-site",
       "name": "Main Site Filter: Immigration Assistance",
       "description": "Public site: filters jobs by Immigration Assistance, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithImmigrationassistance.spec.js",
@@ -140,6 +153,7 @@
     },
     {
       "id": "pl-filter-loan-assistance",
+      "icon": "public-site",
       "name": "Main Site Filter: Loan Assistance",
       "description": "Public site: filters jobs by Loan Assistance and applies the filters.",
       "specFile": "tests/PLApplyFilterwithloanassistance.spec.js",
@@ -147,6 +161,7 @@
     },
     {
       "id": "pl-filter-organization",
+      "icon": "public-site",
       "name": "Main Site Filter: Organization",
       "description": "Public site: filters jobs by Organization, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithorganization.spec.js",
@@ -154,6 +169,7 @@
     },
     {
       "id": "pl-filter-telemedicine",
+      "icon": "public-site",
       "name": "Main Site Filter: Telemedicine Opportunity",
       "description": "Public site: filters jobs by Telemedicine Opportunity, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithTelemedicineopportunity.spec.js",
@@ -161,6 +177,7 @@
     },
     {
       "id": "pl-filter-practice-type",
+      "icon": "public-site",
       "name": "Main Site Filter: Practice Type",
       "description": "Public site: filters jobs by Practice Type and applies the filters.",
       "specFile": "tests/PLfilterbypracticetype.spec.js",
@@ -168,6 +185,7 @@
     },
     {
       "id": "pl-filter-recruitment-type",
+      "icon": "public-site",
       "name": "Main Site Filter: Recruitment Type",
       "description": "Public site: filters jobs by recruitment type (Employer Direct, Search Firm, Both).",
       "specFile": "tests/PLFilterbyrecruitmenttype.spec.js",
@@ -175,6 +193,7 @@
     },
     {
       "id": "pl-filter-state-territory",
+      "icon": "public-site",
       "name": "Main Site Filter: State/Territory",
       "description": "Public site: filters jobs by State/Territory, applies, then clears the search.",
       "specFile": "tests/PLsearchbystateTerritory.spec.js",
@@ -182,6 +201,7 @@
     },
     {
       "id": "pl-forgot-password",
+      "icon": "public-site",
       "name": "Main Site Forgot Password",
       "description": "Public site: opens Sign In, then Forgot Password, then returns to PracticeLink.",
       "specFile": "tests/PLForgotpassword.spec.js",
@@ -189,8 +209,9 @@
     },
     {
       "id": "pl-signin-signup-view",
+      "icon": "public-site",
       "name": "Main Site Sign In and Create Account View",
-      "description": "Public site: checks Create Account and Sign In navigation with empty fields.",
+      "description": "Public site: checks Create Account and Sign In navigation and empty-field validation (nothing submitted).",
       "specFile": "tests/PLsigninsignupview.spec.js",
       "inputs": []
     }

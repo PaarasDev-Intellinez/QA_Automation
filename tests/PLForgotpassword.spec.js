@@ -1,91 +1,60 @@
 import { test, expect } from '@playwright/test';
+import {
+  CONTROL_MS, MAIN_SITE_VIEWPORT, RESULTS_URL, click, openResultsPage, pageWithControl, pause, startMainSiteRun,
+} from './helpers/main-site.js';
 
-// Run: npx playwright test practicelink-forgot-password-v2.spec.js --project=chromium
-const CLICK_GAP_MS = 3500;
+// Public site, no inputs: opens Sign In, then Forgot Password, then Back to
+// PracticeLink. Nothing is typed and no reset email is requested.
+// npx playwright test tests/PLForgotpassword.spec.js --project=chromium   (add --headed to watch)
 
-// Find the next control whether navigation uses the same tab or a new tab.
-async function findPageWithControl(context, role, name) {
-  let target;
-  await expect.poll(async () => {
-    for (const candidate of [...context.pages()].reverse()) {
-      if (candidate.isClosed()) continue;
-      if (await candidate.getByRole(role, { name, exact: true }).isVisible()) {
-        target = candidate;
-        return true;
-      }
-    }
-    return false;
-  }, { timeout: 30000, message: `Expected the ${name} control to appear` }).toBe(true);
-  if (!target) throw new Error(`Could not find a page containing ${name}.`);
-  await target.bringToFront();
-  return target;
-}
+test.use({ viewport: MAIN_SITE_VIEWPORT });
 
-async function clickControl(page, role, name) {
-  const control = page.getByRole(role, { name, exact: true });
-  await expect(control).toBeVisible();
-  await control.scrollIntoViewIfNeeded();
-  console.log(`Clicking: ${name}`);
-  await control.click();
-}
+test('Sign in, Forgot Password, and Back to PracticeLink', async ({ context, page, headless }) => {
+  test.setTimeout(4 * 60 * 1000);
+  const log = startMainSiteRun('Main Site Forgot Password', { context, headless, target: RESULTS_URL });
 
-test('Sign in, Forgot Password, and Back to PracticeLink', async ({ playwright }) => {
-  test.setTimeout(150000);
+  await openResultsPage(page, log);
 
-  // Separate browser avoids inherited Desktop Chrome deviceScaleFactor conflicts.
-  const browser = await playwright.chromium.launch({
-    headless: false,
-    args: ['--start-maximized'],
+  const signIn = await log.step('Open Sign In', async () => {
+    await click(page.getByRole('link', { name: 'SIGN IN', exact: true }));
+    const auth = await pageWithControl(context, 'link', 'Forgot Password?');
+    log.info(`Sign-in screen: ${auth.url()}`);
+    await pause(auth);
+    return auth;
   });
 
-  try {
-    const context = await browser.newContext({
-      viewport: null,
-      deviceScaleFactor: undefined,
-      isMobile: false,
-      hasTouch: false,
-    });
-    let page = await context.newPage();
-    context.setDefaultTimeout(30000);
-    context.setDefaultNavigationTimeout(45000);
+  const forgot = await log.step('Open Forgot Password', async () => {
+    await click(signIn.getByRole('link', { name: 'Forgot Password?', exact: true }));
+    const auth = await pageWithControl(context, 'button', 'Back to PracticeLink');
+    log.info(`Forgot Password screen: ${auth.url()}`);
+    await pause(auth);
+    return auth;
+  });
 
-    await page.goto('https://jobs.practicelink.com/jobboard/jobsearchresults?', {
-      waitUntil: 'domcontentloaded',
-    });
-
-    await clickControl(page, 'link', 'SIGN IN');
-    page = await findPageWithControl(context, 'link', 'Forgot Password?');
-    await page.waitForTimeout(CLICK_GAP_MS);
-
-    await clickControl(page, 'link', 'Forgot Password?');
-    page = await findPageWithControl(context, 'button', 'Back to PracticeLink');
-    await page.waitForTimeout(CLICK_GAP_MS);
-
-    const returnSource = page;
+  await log.step('Click Back to PracticeLink', async () => {
     const existingPages = new Set(context.pages());
-    await clickControl(page, 'button', 'Back to PracticeLink');
-
-    // Verify the returned screen, not a guessed domain or URL change.
-    // The button may return to sign-in on the same address or another auth domain.
-    let returnedPage;
+    await click(forgot.getByRole('button', { name: 'Back to PracticeLink', exact: true }));
+    // Verify the returned screen, not a guessed domain or URL change: the button may
+    // return to sign-in on the same address or to the PracticeLink site.
+    let returned;
     await expect.poll(async () => {
       for (const candidate of [...context.pages()].reverse()) {
         if (candidate.isClosed()) continue;
         // Do not mistake an untouched background tab for a successful return.
-        if (!returnSource.isClosed() && candidate !== returnSource && existingPages.has(candidate)) continue;
-        const signInScreen = candidate.getByRole('link', { name: 'Forgot Password?', exact: true });
-        const mainSite = candidate.getByRole('link', { name: 'SIGN IN', exact: true });
-        if (await signInScreen.isVisible() || await mainSite.isVisible()) {
-          returnedPage = candidate;
+        if (!forgot.isClosed() && candidate !== forgot && existingPages.has(candidate)) continue;
+        if (await candidate.getByRole('link', { name: 'Forgot Password?', exact: true }).isVisible() ||
+            await candidate.getByRole('link', { name: 'SIGN IN', exact: true }).isVisible()) {
+          returned = candidate;
           return true;
         }
       }
       return false;
-    }, { timeout: 30000, message: 'Expected the sign-in screen or PracticeLink site after Back to PracticeLink' }).toBe(true);
-    if (!returnedPage) throw new Error('The expected return screen did not appear.');
-    await returnedPage.bringToFront();
-    await returnedPage.waitForTimeout(CLICK_GAP_MS);
-  } finally {
-    await browser.close();
-  }
+    }, { timeout: CONTROL_MS, message: 'Expected the sign-in screen or PracticeLink site after Back to PracticeLink' }).toBe(true);
+    if (!returned) throw new Error('The expected return screen did not appear.');
+    await returned.bringToFront();
+    log.info(`Returned to: ${returned.url()}`);
+    await pause(returned);
+  });
+
+  log.finish('Checked: Sign In, Forgot Password and Back to PracticeLink navigation (nothing submitted).');
 });

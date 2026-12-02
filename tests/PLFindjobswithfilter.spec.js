@@ -1,114 +1,55 @@
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
+import {
+  HOME_URL, MAIN_SITE_VIEWPORT, click, countLabel, findJobs, firstVisible, logResults, openHomePage, scrollPage,
+  searchJobsFromHome, searchLocation, startMainSiteRun,
+} from './helpers/main-site.js';
 
-// Same flow as before: maximized window -> Home page -> Search Jobs ->
-// 15s slow scroll -> then the Find Jobs searches.
-// Counts like "Physician (32677)" change daily, so nothing checks exact numbers.
+// Public site, no inputs: Search Jobs from the home page, scroll the results,
+// then Find Jobs by Zip code (998), City (New York) and Profession + Specialty.
+// Job counts change daily, so no exact numbers are checked.
+// npx playwright test tests/PLFindjobswithfilter.spec.js --project=chromium   (add --headed to watch)
 
-const anyCount = (name) => new RegExp(`^${name}\\s*\\(\\d[\\d,]*\\)`, 'i');
+// Recorded specialty; any other listed specialty is used when it is not offered.
+const PREFERRED_SPECIALTY = 'Addiction Psychiatry';
 
-async function slowScroll(page, duration = 15_000) {
-  await page.evaluate(async (d) => {
-    await new Promise((resolve) => {
-      const start = performance.now();
-      const frame = (now) => {
-        const p = Math.min((now - start) / d, 1);
-        const dist = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) - window.innerHeight;
-        const pos = p < 0.45 ? p / 0.45 : p < 0.55 ? 1 : (1 - p) / 0.45;
-        window.scrollTo({ top: Math.max(0, dist) * pos, behavior: 'instant' });
-        if (p < 1) requestAnimationFrame(frame); else resolve(undefined);
-      };
-      requestAnimationFrame(frame);
+test.use({ viewport: MAIN_SITE_VIEWPORT });
+
+test('Search Jobs, scroll, then Find Jobs by Zip, City, Profession + Specialty', async ({ context, page, headless }) => {
+  test.setTimeout(6 * 60 * 1000);
+  const log = startMainSiteRun('Main Site Find Jobs with Filters', { context, headless, target: HOME_URL });
+
+  await openHomePage(page, log);
+  const results = await searchJobsFromHome(context, page, log);
+
+  await log.step('Scroll the job search results', async () => {
+    await scrollPage(results, log, 'results page');
+  });
+
+  for (const text of ['998', 'New York']) {
+    await log.step(`Location ${text}: choose a suggestion and Find Jobs`, async () => {
+      await searchLocation(results, text, log);
     });
-  }, duration);
-}
-
-async function enterLocation(page, text) {
-  const location = page.getByRole('textbox', { name: 'City and State, or Postal Code' });
-  await location.scrollIntoViewIfNeeded();
-  await location.click();
-  await location.fill('');
-  await location.pressSequentially(text, { delay: 200 });
-  // Pick the first suggestion shown (city name not hard-coded)
-  const suggestion = page.locator('.ui-menu-item:visible, .autocomplete-suggestion:visible, [role="option"]:visible').first();
-  try {
-    await suggestion.waitFor({ state: 'visible', timeout: 10_000 });
-    await suggestion.click();
-  } catch {
-    await location.press('Enter'); // no suggestion list – keep typed text
   }
-  await page.waitForTimeout(1_000);
-}
 
-async function clickFindJobs(page) {
-  await page.getByRole('button', { name: 'Find Jobs' }).first().click();
-  await page.waitForLoadState('domcontentloaded');
-  // Any result count is accepted, e.g. "(14)" today, "(20)" tomorrow
-  await expect(page.getByRole('heading', { name: /Jobs.*\(\d[\d,]*\)/i }).first())
-    .toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(3_000); // time to view results
-}
+  await log.step('Profession + Specialty: Find Jobs', async () => {
+    // Clear the location so the search is by profession and specialty only.
+    await results.getByRole('textbox', { name: 'City and State, or Postal Code' }).fill('');
 
-test('Search Jobs, scroll, then Find Jobs by Zip, City, Profession + Specialty', async ({ playwright }) => {
-  test.setTimeout(300_000);
+    await click(results.locator('.select2-selection__arrow').first());
+    await click(results.getByRole('treeitem', { name: countLabel('Physician') }).first());
+    log.info('Profession: Physician');
 
-  const browser = await playwright.chromium.launch({ headless: false, args: ['--start-maximized'] });
-  const context = await browser.newContext({ viewport: null, deviceScaleFactor: undefined, isMobile: false });
-  let page = await context.newPage();
+    await click(results.locator('.form-group-jsr.specialty .select2-selection__arrow'));
+    const preferred = results.getByRole('treeitem', { name: countLabel(PREFERRED_SPECIALTY) }).first();
+    const specialty = await preferred.isVisible()
+      ? preferred
+      : await firstVisible(results.getByRole('treeitem').filter({ hasText: /\S/ }).filter({ hasNotText: /^All Special/i }));
+    log.info(`Specialty: ${(await specialty.innerText()).replace(/\s*\(\d[\d,]*\)\s*$/, '').trim()}`);
+    await click(specialty);
 
-  const isResultsPage = (tab) => {
-    const u = new URL(tab.url());
-    return u.hostname === 'jobs.practicelink.com' && u.pathname.toLowerCase().startsWith('/jobboard/jobsearchresults');
-  };
+    await findJobs(results);
+    await logResults(results, log);
+  });
 
-  try {
-    await page.goto('https://www.practicelink.com/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-
-    await test.step('Click Search Jobs', async () => {
-      const searchJobs = page.getByRole('button', { name: 'search jobs', exact: true });
-      await expect(searchJobs).toBeVisible({ timeout: 30_000 });
-      await page.waitForTimeout(2_000);
-      await searchJobs.click({ noWaitAfter: true });
-      try {
-        await expect.poll(() => context.pages().some(isResultsPage), { timeout: 10_000 }).toBe(true);
-      } catch {
-        if (!context.pages().some(isResultsPage)) await searchJobs.click({ noWaitAfter: true });
-      }
-      await expect.poll(() => context.pages().some(isResultsPage), { timeout: 60_000 }).toBe(true);
-      page = context.pages().find(isResultsPage);
-      await page.bringToFront();
-      await page.waitForLoadState('domcontentloaded');
-      await expect(page.locator('.select2-selection__arrow').first()).toBeVisible({ timeout: 90_000 });
-    });
-
-    await test.step('Scroll top to bottom and back (15s)', async () => {
-      await slowScroll(page, 15_000);
-    });
-
-    await test.step('Location Zip code 998 -> Find Jobs', async () => {
-      await enterLocation(page, '998');
-      await clickFindJobs(page);
-    });
-
-    await test.step('Location New York -> Find Jobs', async () => {
-      await enterLocation(page, 'New York');
-      await clickFindJobs(page);
-    });
-
-    await test.step('Profession + Specialty -> Find Jobs', async () => {
-      // Clear location so the search is only by profession/specialty
-      await page.getByRole('textbox', { name: 'City and State, or Postal Code' }).fill('');
-
-      await page.locator('.select2-selection__arrow').first().click();
-      await page.getByRole('treeitem', { name: anyCount('Physician') }).first().click();
-      await page.waitForTimeout(1_500);
-
-      await page.locator('.form-group-jsr.specialty > .select2 > .selection > .select2-selection > .select2-selection__arrow').click();
-      await page.getByRole('treeitem', { name: anyCount('Addiction Psychiatry') }).first().click();
-      await page.waitForTimeout(1_500);
-
-      await clickFindJobs(page);
-    });
-  } finally {
-    await browser.close();
-  }
+  log.finish('Checked: Search Jobs, results scroll, and Find Jobs by Zip code, City and Profession + Specialty.');
 });
