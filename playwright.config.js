@@ -21,8 +21,10 @@ export default defineConfig({
   // Common browser settings
   use: {
     // PracticeLink Admin environment under test. Specs derive the Admin host
-    // from this value, so switching environments only requires changing it here.
-    baseURL: 'https://pldevadmin.practicelink.com',
+    // from this value. DevKit sets PL_ADMIN_BASE_URL from the environment chosen
+    // for the run (automation-catalog.json "environments"); standalone runs may
+    // set it too, and default to Development.
+    baseURL: process.env.PL_ADMIN_BASE_URL || 'https://pldevadmin.practicelink.com',
 
     screenshot: 'only-on-failure',
     trace: 'on-first-retry',

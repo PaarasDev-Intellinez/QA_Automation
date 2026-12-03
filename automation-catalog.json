@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "environments": [
+    { "id": "development", "label": "Dev", "baseUrl": "https://pldevadmin.practicelink.com" },
+    { "id": "qa", "label": "QA", "baseUrl": "https://plqaadmin.practicelink.com" },
+    { "id": "production", "label": "Production", "baseUrl": "https://admin.practicelink.com", "confirm": true }
+  ],
   "scripts": [
     {
       "id": "admin-login-to-otp",
@@ -7,6 +12,7 @@
       "name": "Admin Login to OTP",
       "description": "Signs in to PracticeLink Admin and completes Auth0 MFA with the OTP entered in DevKit. Utility for verifying the login and OTP flow.",
       "specFile": "tests/admin-login-to-otp.spec.js",
+      "selectEnvironment": true,
       "inputs": [
         { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
         { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 }
@@ -18,6 +24,7 @@
       "name": "Admin Dashboard Sanity",
       "description": "Signs in to PracticeLink Admin and checks the dashboard, Monitoring, Manage Jobs and Manage Content Blocks pages.",
       "specFile": "tests/admin-dashboard.spec.js",
+      "selectEnvironment": true,
       "inputs": [
         { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
         { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 }
@@ -29,6 +36,7 @@
       "name": "Recruiter Impersonation Sanity",
       "description": "Signs in to PracticeLink Admin, finds the employer by client ID and impersonates a recruiter to check the Employer Dashboard, menus and account pages (no changes are saved), then logs out.",
       "specFile": "tests/practicelink-recruiter-impersonate.spec.js",
+      "selectEnvironment": true,
       "inputs": [
         { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
         { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 },
@@ -41,6 +49,7 @@
       "name": "Candidate Impersonation Sanity",
       "description": "Signs in to PracticeLink Admin, finds the candidate by email and impersonates them to check the Candidate Dashboard tabs, My Candidate Account and Review CV pages, then logs out.",
       "specFile": "tests/practicelink-candidate-impersonate.spec.js",
+      "selectEnvironment": true,
       "inputs": [
         { "name": "username", "label": "Username", "type": "text", "required": true, "sensitive": true, "maxLength": 256 },
         { "name": "password", "label": "Password", "type": "password", "required": true, "sensitive": true, "maxLength": 256 },
@@ -53,6 +62,7 @@
       "name": "Main Site Basic Sanity",
       "description": "Public site: complete basic sanity check starting from the PracticeLink home page.",
       "specFile": "tests/PLBasicsanity.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -61,6 +71,7 @@
       "name": "Main Site Home Page",
       "description": "Public site: views the home page and clicks Profession, Specialty and Location.",
       "specFile": "tests/PLHomepage.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -69,6 +80,7 @@
       "name": "Main Site Featured Employers",
       "description": "Public site: opens any visible Featured Employer from the home page and scrolls its profile.",
       "specFile": "tests/PLFeaturedemployers.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -77,6 +89,7 @@
       "name": "Main Site Find Jobs with Filters",
       "description": "Public site: Search Jobs, then Find Jobs by Zip, City, Profession and Specialty.",
       "specFile": "tests/PLFindjobswithfilter.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -85,6 +98,7 @@
       "name": "Main Site Job Search Results View",
       "description": "Public site: clicks Search Jobs, scrolls the results and clicks filters.",
       "specFile": "tests/PLJSRPageview.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -93,6 +107,7 @@
       "name": "Main Site Grid and List View",
       "description": "Public site: switches between result views and scrolls the job search results.",
       "specFile": "tests/PLGridviewlistview.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -101,6 +116,7 @@
       "name": "Main Site Pagination",
       "description": "Public site: paginates job search results (page 2, last page, 50 per page).",
       "specFile": "tests/PLpagination.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -109,6 +125,7 @@
       "name": "Main Site Job Detail Page",
       "description": "Public site: opens an available featured job, scrolls the details, then opens and scrolls the next job.",
       "specFile": "tests/PLJobDetailpage.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -117,6 +134,7 @@
       "name": "Main Site Employer Profile Page",
       "description": "Public site: finds an available job with an Employer link, opens the Employer profile and scrolls it.",
       "specFile": "tests/PLemployerprofilepage.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -125,6 +143,7 @@
       "name": "Main Site Facility Page",
       "description": "Public site: finds an available job with a Facility link, opens the Facility page and scrolls it.",
       "specFile": "tests/PLFacilitypage.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -133,6 +152,7 @@
       "name": "Main Site Recruiter Profile Page",
       "description": "Public site: finds an available job with a Recruiter link, opens the Recruiter profile and scrolls it.",
       "specFile": "tests/PLRecruiterpage.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -141,6 +161,7 @@
       "name": "Main Site Filter: Employment Type",
       "description": "Public site: filters jobs by Employment Type, applies, then clears the search.",
       "specFile": "tests/PLapplyfilterwithEmploymenttype.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -149,6 +170,7 @@
       "name": "Main Site Filter: Immigration Assistance",
       "description": "Public site: filters jobs by Immigration Assistance, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithImmigrationassistance.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -157,6 +179,7 @@
       "name": "Main Site Filter: Loan Assistance",
       "description": "Public site: filters jobs by Loan Assistance and applies the filters.",
       "specFile": "tests/PLApplyFilterwithloanassistance.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -165,6 +188,7 @@
       "name": "Main Site Filter: Organization",
       "description": "Public site: filters jobs by Organization, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithorganization.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -173,6 +197,7 @@
       "name": "Main Site Filter: Telemedicine Opportunity",
       "description": "Public site: filters jobs by Telemedicine Opportunity, applies, then clears the search.",
       "specFile": "tests/PLApplyfilterwithTelemedicineopportunity.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -181,6 +206,7 @@
       "name": "Main Site Filter: Practice Type",
       "description": "Public site: filters jobs by Practice Type and applies the filters.",
       "specFile": "tests/PLfilterbypracticetype.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -189,6 +215,7 @@
       "name": "Main Site Filter: Recruitment Type",
       "description": "Public site: filters jobs by recruitment type (Employer Direct, Search Firm, Both).",
       "specFile": "tests/PLFilterbyrecruitmenttype.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -197,6 +224,7 @@
       "name": "Main Site Filter: State/Territory",
       "description": "Public site: filters jobs by State/Territory, applies, then clears the search.",
       "specFile": "tests/PLsearchbystateTerritory.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -205,6 +233,7 @@
       "name": "Main Site Forgot Password",
       "description": "Public site: opens Sign In, then Forgot Password, then returns to PracticeLink.",
       "specFile": "tests/PLForgotpassword.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     },
     {
@@ -213,6 +242,7 @@
       "name": "Main Site Sign In and Create Account View",
       "description": "Public site: checks Create Account and Sign In navigation and empty-field validation (nothing submitted).",
       "specFile": "tests/PLsigninsignupview.spec.js",
+      "environmentLabel": "Public Site",
       "inputs": []
     }
   ]
